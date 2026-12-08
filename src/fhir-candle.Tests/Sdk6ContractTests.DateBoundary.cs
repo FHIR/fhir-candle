@@ -1,4 +1,4 @@
-// <copyright file="Sdk6ContractTests.DateBoundary.cs" company="Microsoft Corporation">
+﻿// <copyright file="Sdk6ContractTests.DateBoundary.cs" company="Microsoft Corporation">
 //     Copyright (c) Microsoft Corporation. All rights reserved.
 //     Licensed under the MIT License (MIT). See LICENSE in the repo root for license information.
 // </copyright>
@@ -148,9 +148,11 @@ public partial class Sdk6ContractTests
         else if (kind == "first-observation-precision")
         {
             string first = await WriteDateBoundaryScalar(replay, graph, "Observation", DateBoundaryFirstSecond, "First");
-            await WriteDateBoundaryScalar(replay, graph, "Observation", "0001-01-01T00:00:00.0000001Z", "NextTick");
+            string nextTick = await WriteDateBoundaryScalar(replay, graph, "Observation", "0001-01-01T00:00:00.0000001Z", "NextTick");
             await WriteDateBoundaryScalar(replay, graph, "Observation", "2000-02-29T00:00:00Z", "Ordinary");
-            await AssertDateBoundarySearch(replay, graph, form, new("first-eq", $"Observation?date=eq{DateBoundaryFirstSecond}", [first]));
+            // A seven-digit fraction is one tick wide, so it lies inside the first whole second.
+            await AssertDateBoundarySearch(replay, graph, form, new("first-eq", $"Observation?date=eq{DateBoundaryFirstSecond}", [first, nextTick]));
+            await AssertDateBoundarySearch(replay, graph, form, new("next-tick-eq", "Observation?date=eq0001-01-01T00:00:00.0000001Z", [nextTick]));
             await AssertDateBoundarySearch(replay, graph, form, new("first-lt", $"Observation?date=lt{DateBoundaryFirstSecond}", []));
             await AssertDateBoundarySearch(replay, graph, form, new("next-tick-lt", "Observation?date=lt0001-01-01T00:00:00.0000001Z", [first]));
         }
@@ -186,9 +188,12 @@ public partial class Sdk6ContractTests
         await using CompatibilityReplay replay = new(SearchScenario("m12-offset", graph), transport);
         (string query, string match, string control) = kind switch
         {
-            "first-query" => ("eq" + DateBoundaryFirstOffset, DateBoundaryFirstSecond, "0001-01-01T00:00:00.5Z"),
+            "first-query" => ("eq" + DateBoundaryFirstOffset, DateBoundaryFirstSecond, "0001-01-01T00:00:01Z"),
             "first-stored" => ("eq" + DateBoundaryFirstSecond, DateBoundaryFirstOffset, "0001-01-01T14:00:01+14:00"),
-            "first-partial-query" => ("le" + DateBoundaryFirstPartial, DateBoundaryFirstSecond, "0001-01-01T00:00:00.5Z"),
+            // A fraction's range is 10^-n seconds wide, so DateBoundaryFirstPartial now lies wholly before
+            // the UTC minimum (see DateBoundaryOffsetsProjectInUtcAtParserAndEvaluator); use the first
+            // in-range partial instead.
+            "first-partial-query" => ("eq0001-01-01T14:00:00.5+14:00", "0001-01-01T00:00:00.5Z", DateBoundaryFirstSecond),
             "last-query" => ("eq" + DateBoundaryLastOffset, DateBoundaryLastSecond, "9999-12-31T23:59:58Z"),
             "last-stored" => ("eq" + DateBoundaryLastSecond, DateBoundaryLastOffset, "9999-12-31T09:59:58-14:00"),
             "last-partial-query" => ("eq" + DateBoundaryLastPartial, "9999-12-31T23:59:59.5Z", DateBoundaryLastSecond),
@@ -260,16 +265,20 @@ public partial class Sdk6ContractTests
                 await AssertDateBoundarySearch(replay, graph, form, new(prefix, $"Patient?birthdate={prefix}2000-02-29", matches));
             }
 
-            await AssertDateBoundarySearch(replay, graph, form, new("whole-second", "Observation?date=2000-02-29T12:00:00Z", [second]));
-            await AssertDateBoundarySearch(replay, graph, form, new("shifted-second",
-                "Observation?date=ge2000-02-29T12:00:01.25Z", [shifted]));
+            // A fraction's implicit range is 10^-n seconds wide (".5" is [.5, .6)), so it lies inside its whole second
+            // rather than being a one-second range shifted by the fraction.
+            await AssertDateBoundarySearch(replay, graph, form, new("whole-second", "Observation?date=2000-02-29T12:00:00Z", [second, shifted]));
+            await AssertDateBoundarySearch(replay, graph, form, new("fraction-eq", "Observation?date=eq2000-02-29T12:00:00.5Z", [shifted]));
+            await AssertDateBoundarySearch(replay, graph, form, new("fraction-finer", "Observation?date=eq2000-02-29T12:00:00.50Z", []));
+            await AssertDateBoundarySearch(replay, graph, form, new("fraction-gt", "Observation?date=gt2000-02-29T12:00:00.5Z", [second]));
+            await AssertDateBoundarySearch(replay, graph, form, new("fraction-lt", "Observation?date=lt2000-02-29T12:00:00.5Z", [second]));
         }
 
         string minute = await WriteDateBoundaryScalar(replay, graph, "Observation", "2000-02-29T12:00:59Z", "MinuteEnd");
         foreach (bool form in new[] { false, true })
         {
             await AssertDateBoundarySearch(replay, graph, form, new("bare-minute", "Observation?date=2000-02-29T12:00", [second, shifted, minute]));
-            await AssertDateBoundarySearch(replay, graph, form, new("offset-minute", "Observation?date=2000-02-29T13:00+01:00", [second]));
+            await AssertDateBoundarySearch(replay, graph, form, new("offset-minute", "Observation?date=2000-02-29T13:00+01:00", [second, shifted]));
         }
     }
 
@@ -287,7 +296,7 @@ public partial class Sdk6ContractTests
         yield return ["2000-02-29T12:34+01:00", minute.AddHours(-1), TimeSpan.TicksPerSecond, 1];
         yield return ["2000-02-29T12:34-01", minute.AddHours(1), TimeSpan.TicksPerSecond, 1];
         yield return ["2000-02-29T12:34+100", minute.AddHours(-1), TimeSpan.TicksPerSecond, 1];
-        yield return ["2000-12-31T23:59:59.99999999+1", DateBoundaryUtc(2000, 12, 31, 23), TimeSpan.TicksPerSecond, 1];
+        yield return ["2000-12-31T23:59:59.99999999+1", DateBoundaryUtc(2000, 12, 31, 22, 59, 59).AddTicks(9_999_999), 1L, 1];
 
         foreach (string suffix in new[] { "", "Z" })
         {
@@ -304,19 +313,23 @@ public partial class Sdk6ContractTests
         yield return ["2000-02-29T12:34:56+01:30", second.AddMinutes(-90), TimeSpan.TicksPerSecond, 1];
         yield return ["2000-02-29T12:34:56-01:30", second.AddMinutes(90), TimeSpan.TicksPerSecond, 1];
 
-        foreach ((string fraction, DateTimeOffset start) in new (string, DateTimeOffset)[]
+        // A fraction of n digits has an implicit range 10^-n seconds wide, clamped at one tick (7+ digits).
+        const long ms100 = 1_000_000, ms10 = 100_000, ms1 = 10_000, us100 = 1_000, us10 = 100, us1 = 10, tick = 1;
+        foreach ((string fraction, DateTimeOffset start, long width) in new (string, DateTimeOffset, long)[]
         {
-            (".50", half), (".500", half), (".5000", half), (".50000", half), (".5000000", half),
-            (".50000000", half), (".500000001", half), (".5000000500", half),
-            (".5Z", half), (".50Z", half), (".500Z", half), (".5000Z", half), (".500000Z", half),
-            (".5000000Z", half), (".50000005Z", half), (".50000015Z", half.AddTicks(2)), (".500000051Z", half.AddTicks(1)),
-            (".00000005Z", second.AddTicks(1)), (".12345665Z", second.AddTicks(1_234_567)),
-            (",5Z", half), (".5+1", half.AddHours(-1)), (".50-01", half.AddHours(1)), (".50+0100", half.AddHours(-1)),
-            (".5+01:00", half.AddHours(-1)), (".50+01:00", half.AddHours(-1)),
-            (".500-01:00", half.AddHours(1)), (".5000+01:00", half.AddHours(-1)),
+            (".50", half, ms10), (".500", half, ms1), (".5000", half, us100), (".50000", half, us10), (".5000000", half, tick),
+            (".50000000", half, tick), (".500000001", half, tick), (".5000000500", half, tick),
+            (".50000005001", half, tick), (".123456789012345678901234567890", second.AddTicks(1_234_567), tick),
+            (".5Z", half, ms100), (".50Z", half, ms10), (".500Z", half, ms1), (".5000Z", half, us100), (".500000Z", half, us1),
+            (".5000000Z", half, tick), (".50000005Z", half, tick), (".50000015Z", half.AddTicks(1), tick), (".500000051Z", half, tick),
+            (".00000005Z", second, tick), (".12345665Z", second.AddTicks(1_234_566), tick),
+            (".5000000+01:00", half.AddHours(-1), tick), (".5000000000-01:00", half.AddHours(1), tick),
+            (",5Z", half, ms100), (".5+1", half.AddHours(-1), ms100), (".50-01", half.AddHours(1), ms10), (".50+0100", half.AddHours(-1), ms10),
+            (".5+01:00", half.AddHours(-1), ms100), (".50+01:00", half.AddHours(-1), ms10),
+            (".500-01:00", half.AddHours(1), ms1), (".5000+01:00", half.AddHours(-1), us100),
         })
         {
-            yield return ["2000-02-29T12:34:56" + fraction, start, TimeSpan.TicksPerSecond, 1];
+            yield return ["2000-02-29T12:34:56" + fraction, start, width, 1];
         }
 
         foreach (string rejected in new[]
@@ -325,7 +338,8 @@ public partial class Sdk6ContractTests
             "2000-02-29T12:34+1", "2000-02-29T12:34+0100", "2000-02-29T12:34+1:00", "2000-02-29T12:34.50Z",
             "2000-02-29T12:34:56+1", "2000-02-29T12:34:56-1", "2000-02-29T12:34:56.",
             "2000-02-29T12:34:56.5", "2000-02-29T12:34:56.500000", "2000-02-29T12:34:56.50000Z",
-            "2000-02-29T12:34:56.5+0100", "2000-02-29T12:34:56.50000+01:00", "2000-02-29T12:34:56.50000005001",
+            "2000-02-29T12:34:56.5+0100", "2000-02-29T12:34:56.50000+01:00", "2000-02-29T12:34:56.5000000+",
+            "2000-02-29T12:34:56.5000000Zjunk",
         })
         {
             yield return [rejected, null, 0L, 0];
@@ -439,7 +453,8 @@ public partial class Sdk6ContractTests
     {
         using CompatibilityReplay replay = DateBoundaryNativeReplay();
         ParsedSearchParameter query = ParseDateBoundaryQuery(replay, "Observation", "date=ne2000");
-        if (literal is DateBoundaryBeforeUtc or DateBoundaryAfterUtc)
+        // DateBoundaryFirstPartial projects to [-0.5s, -0.4s) UTC: wholly before the minimum, so rejected.
+        if (literal is DateBoundaryBeforeUtc or DateBoundaryAfterUtc or DateBoundaryFirstPartial)
         {
             Assert.False(EvalDateSearch.TestDate(new FhirDateTime(literal).ToPocoNode(), query));
             Assert.False(ParsedSearchParameter.TryParseFhirDate(literal, out _, out _));
@@ -452,13 +467,13 @@ public partial class Sdk6ContractTests
         {
             DateBoundaryFirstOffset => (DateTimeOffset.MinValue, DateTimeOffset.MinValue.AddTicks(9_999_999)),
             DateBoundaryLastOffset => (lastSecond, DateTimeOffset.MaxValue),
-            DateBoundaryFirstPartial => (DateTimeOffset.MinValue, DateTimeOffset.MinValue.AddTicks(4_999_999)),
-            DateBoundaryLastPartial => (lastSecond.AddMilliseconds(500), DateTimeOffset.MaxValue),
+            DateBoundaryLastPartial => (lastSecond.AddMilliseconds(500), lastSecond.AddMilliseconds(500).AddTicks(999_999)),
             "9999-12-31T23:59:59+01:00" => (lastSecond.AddHours(-1), lastSecond.AddHours(-1).AddTicks(9_999_999)),
-            DateBoundaryLocalCarry => (DateBoundaryUtc(9999, 12, 31, 23), DateBoundaryUtc(9999, 12, 31, 23).AddTicks(9_999_999)),
+            // Digits beyond tick resolution truncate, so the value stays in its own local second.
+            DateBoundaryLocalCarry => (lastSecond.AddHours(-1).AddTicks(9_999_999), lastSecond.AddHours(-1).AddTicks(9_999_999)),
             _ => throw new ArgumentOutOfRangeException(nameof(literal)),
         };
-        if (literal is DateBoundaryFirstPartial or DateBoundaryLastPartial)
+        if (literal is DateBoundaryLastPartial)
         {
             // Use an independently set query even for a primitive Firely cannot accept on the wire.
             AssertDateBoundaryContained(new FhirDateTime(literal).ToPocoNode(),

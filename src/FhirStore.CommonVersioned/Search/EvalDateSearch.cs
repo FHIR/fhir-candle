@@ -54,32 +54,61 @@ public static class EvalDateSearch
             //    break;
 
             case Period fp:
-                valueStart = fp.StartElement?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MinValue;
-                valueEnd = fp.EndElement?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MaxValue;
+                if (!TryGetPeriodRange(fp, out valueStart, out valueEnd))
+                {
+                    return false;
+                }
                 break;
 
             case Timing ft:
-                if (ft.EventElement.Count != 0)
                 {
-                    valueStart = ft.EventElement.Min()?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MinValue;
-                    valueEnd = ft.EventElement.Max()?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MaxValue;
-                }
-                else if (ft.Repeat?.Bounds is Period boundsPeriod)
-                {
-                    valueStart = boundsPeriod.StartElement?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MinValue;
-                    valueEnd = boundsPeriod.EndElement?.ToDateTimeOffset(TimeSpan.Zero) ?? DateTimeOffset.MaxValue;
-                }
-                else if (ft.Repeat?.Bounds is FhirDateTime boundsDateTime)
-                {
-                    if (!ParsedSearchParameter.TryParseFhirDate(boundsDateTime.Value, out valueStart, out valueEnd))
+                    // The searchable range of a Timing is the union of all event ranges and
+                    // the boundsPeriod (lowest start, highest end). Each element contributes
+                    // its full implicit range, compared as DateTimeOffsets rather than as
+                    // mixed-precision FhirDateTime values.
+                    bool hasRange = false;
+                    valueStart = DateTimeOffset.MaxValue;
+                    valueEnd = DateTimeOffset.MinValue;
+
+                    foreach (FhirDateTime evt in ft.EventElement)
                     {
+                        if (string.IsNullOrEmpty(evt?.Value))
+                        {
+                            continue;
+                        }
+
+                        if (!ParsedSearchParameter.TryParseFhirDate(evt.Value, out DateTimeOffset evtStart, out DateTimeOffset evtEnd))
+                        {
+                            return false;
+                        }
+
+                        UnionRange(ref hasRange, ref valueStart, ref valueEnd, evtStart, evtEnd);
+                    }
+
+                    if (ft.Repeat?.Bounds is Period boundsPeriod)
+                    {
+                        if (!TryGetPeriodRange(boundsPeriod, out DateTimeOffset boundsStart, out DateTimeOffset boundsEnd))
+                        {
+                            return false;
+                        }
+
+                        UnionRange(ref hasRange, ref valueStart, ref valueEnd, boundsStart, boundsEnd);
+                    }
+                    else if (!hasRange && (ft.Repeat?.Bounds is FhirDateTime boundsDateTime))
+                    {
+                        if (!ParsedSearchParameter.TryParseFhirDate(boundsDateTime.Value, out DateTimeOffset boundsStart, out DateTimeOffset boundsEnd))
+                        {
+                            return false;
+                        }
+
+                        UnionRange(ref hasRange, ref valueStart, ref valueEnd, boundsStart, boundsEnd);
+                    }
+
+                    if (!hasRange)
+                    {
+                        // TODO: need to check boundsRange, look for others
                         return false;
                     }
-                }
-                else
-                {
-                    // TODO: need to check boundsRange, look for others
-                    return false;
                 }
 
                 break;
@@ -209,5 +238,59 @@ public static class EvalDateSearch
 
         // if we did not find a match, this test failed
         return false;
+    }
+
+    /// <summary>
+    /// Gets the searchable range of a Period: the start of the start's implicit range through the
+    /// end of the end's implicit range (the end value includes any matching date/time). A missing
+    /// start or end is unbounded.
+    /// </summary>
+    /// <param name="period">    The period.</param>
+    /// <param name="valueStart">[out] The range start.</param>
+    /// <param name="valueEnd">  [out] The range end (inclusive).</param>
+    /// <returns>False if either boundary is present but not a valid date.</returns>
+    private static bool TryGetPeriodRange(Period period, out DateTimeOffset valueStart, out DateTimeOffset valueEnd)
+    {
+        valueStart = DateTimeOffset.MinValue;
+        valueEnd = DateTimeOffset.MaxValue;
+
+        string? start = period.StartElement?.Value;
+        if (!string.IsNullOrEmpty(start) &&
+            !ParsedSearchParameter.TryParseFhirDate(start, out valueStart, out _))
+        {
+            return false;
+        }
+
+        string? end = period.EndElement?.Value;
+        if (!string.IsNullOrEmpty(end) &&
+            !ParsedSearchParameter.TryParseFhirDate(end, out _, out valueEnd))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Expands an accumulated range to include another range.</summary>
+    private static void UnionRange(ref bool hasRange, ref DateTimeOffset start, ref DateTimeOffset end,
+        DateTimeOffset otherStart, DateTimeOffset otherEnd)
+    {
+        if (!hasRange)
+        {
+            start = otherStart;
+            end = otherEnd;
+            hasRange = true;
+            return;
+        }
+
+        if (otherStart < start)
+        {
+            start = otherStart;
+        }
+
+        if (otherEnd > end)
+        {
+            end = otherEnd;
+        }
     }
 }
