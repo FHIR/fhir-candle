@@ -25,9 +25,9 @@ public enum StrictRuleCode
 
     /// <summary>
     /// PUT request body <c>Resource.id</c> is present but does not equal the URL id.
-    /// Always rejected (independent of strict mode) — FHIR REST §3.1.0.7.1 permits
-    /// either 400 or 422; we return 422 since the request is well-formed FHIR but
-    /// semantically inconsistent.
+    /// Always rejected. FHIR REST update says the server SHALL respond with 400;
+    /// strict mode returns 400, while the lenient default returns 422 because the
+    /// request is well-formed FHIR but semantically inconsistent.
     /// </summary>
     PutBodyIdMismatch = 2,
 

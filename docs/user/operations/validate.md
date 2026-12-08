@@ -26,7 +26,11 @@ and the server returns an `OperationOutcome` describing any structural problems.
 `$validate` can be invoked at three levels:
 
 - **System level** — `POST [base]/$validate`
-- **Type level** — `POST [base]/{ResourceType}/$validate`
+- **Type level** — `POST [base]/{ResourceType}/$validate`. Because `$validate`
+  applies to every resource type, this includes types that have no REST
+  endpoint of their own, such as `POST [base]/Parameters/$validate`. Other
+  interactions on those types (create, read, search, instance operations)
+  remain unsupported (404).
 - **Instance level** — `POST [base]/{ResourceType}/{id}/$validate`
 
 Only `POST` is supported; `GET` is not allowed.
@@ -50,8 +54,9 @@ and still sends `Allow: POST`. GET does not parse or validate a submitted body,
 run operation hooks, or change the target's content or metadata.
 
 The method rejection does **not** override earlier guards. Missing instances
-remain 404 even when a body is supplied; `/Parameters/$validate` is still an
-unsupported resource URL (404), as are unknown resource types. Unknown
+remain 404 even when a body is supplied, and unknown resource types remain
+404. `GET /Parameters/$validate` is a type-level invocation like any other and
+gets the 405 above. Unknown
 operations and missing tenants retain their existing 404 responses.
 Authorization rejection remains 401 before operation dispatch, including
 before the instance-existence check. Early controller tenant/resource errors
@@ -79,8 +84,9 @@ For POST, the resource that gets validated is resolved in this priority order:
 
 An instance URL must identify an existing resource before body precedence is
 considered; a supplied resource does not bypass a missing-instance 404.
-`Parameters` is supported as a **body on a proper operation route**, not as
-the URL's resource type.
+The URL's resource type does not change body handling. A `Parameters` body is
+unwrapped the same way on every route, including `/Parameters/$validate`. To
+validate a `Parameters` resource itself, wrap it in a `resource` parameter.
 
 ## What is covered
 
@@ -93,6 +99,23 @@ POCO constraints**:
 - **regex constraints** on primitive values,
 - **`FhirXhtml`** narrative well-formedness,
 - applied **recursively** to nested elements and contained resources.
+
+The server also reports problems in the submitted **body shape** that the
+parser could not represent, instead of dropping them silently. Examples:
+an object where a primitive belongs (`"active": {"id": "1"}`), an array where
+a single value belongs or the reverse, `given`/`_given` shape mismatches,
+unknown elements, empty arrays (`"name": []`), and null entries
+(`"name": [null]`, reported at `Patient.name[0]`). It also checks ele-1: an
+element that has only an `id`, with no value or extension, is an error.
+
+In repeating primitives, nulls that only fill out the `_name` alignment array
+are accepted, as described in R4 JSON. For example, `"given": ["a"],
+"_given": [{"id": "x"}, null]` and `"given": ["a"], "_given": [null, null]`
+are valid.
+
+Issue `expression`s are FHIRPath rooted at the validated resource, and
+choice-type elements are typed, for example
+`Parameters.parameter[0].value.ofType(boolean)`.
 
 ## What is *not* covered (limitations)
 
@@ -124,9 +147,10 @@ are not validation results.
 | Validation found problems | `200 OK` | `OperationOutcome` with one issue per problem (severity/code from the validator, optional `expression`) |
 | `mode` / `profile` supplied | `200 OK` | The above **plus** one `information` "ignored" issue per parameter |
 | POST with no target resource | `422 Unprocessable Entity` | `error`/`invalid` `OperationOutcome` requesting a target |
-| Malformed POST JSON/XML | `415 Unsupported Media Type` | `error`/`invalid` `OperationOutcome` from parsing, before validation |
+| Malformed POST JSON/XML (no resource can be read at all) | `415 Unsupported Media Type` | `error`/`invalid` `OperationOutcome` from parsing, before validation |
+| Well-formed body with content the parser cannot place (wrong JSON shape, unknown element, ...) | `200 OK` | Parse problems reported as issues alongside validator issues |
 | GET after earlier guards succeed | `405 Method Not Allowed` | One `error`/`not-supported` issue as specified above; `Allow: POST` |
-| Missing instance, unsupported Parameters/resource URL, unknown operation, or missing tenant | Existing `404 Not Found` | Existing boundary-specific error; not replaced by GET's method rejection |
+| Missing instance, unsupported resource URL, unknown operation, or missing tenant | Existing `404 Not Found` | Existing boundary-specific error; not replaced by GET's method rejection |
 | Model inspector failed to initialize at startup | `500 Internal Server Error` | `error` `OperationOutcome` (see server logs) |
 
 The table describes normal body selection. The existing HTTP `Prefer` handling

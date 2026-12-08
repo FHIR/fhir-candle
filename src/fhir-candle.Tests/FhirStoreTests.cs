@@ -1116,7 +1116,7 @@ public class TestPostPutIdSemanticsStrict
 
     [Theory]
     [MemberData(nameof(Configurations))]
-    public void PutEmptyBodyIdStrictRejectsWith422(FhirReleases.FhirSequenceCodes version)
+    public void PutEmptyBodyIdStrictRejectsWith400(FhirReleases.FhirSequenceCodes version)
     {
         string id = $"phase2-put-empty-body-strict-{version.ToString().ToLowerInvariant()}";
         string createJson = "{\"resourceType\":\"Patient\",\"id\":\"" + id + "\",\"language\":\"en\"}";
@@ -1160,7 +1160,7 @@ public class TestPostPutIdSemanticsStrict
         bool putSuccess = fhirStore.InstanceUpdate(putCtx, out FhirResponseContext putResponse);
 
         putSuccess.ShouldBeFalse();
-        putResponse.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        putResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         putResponse.SerializedOutcome.ShouldNotBeNullOrEmpty();
         putResponse.SerializedOutcome.ShouldContain(id);
         putResponse.SerializedOutcome.ShouldContain("OperationOutcome");
@@ -1238,7 +1238,7 @@ public class TestPostPutIdSemanticsStrict
         bool success = fhirStore.InstanceUpdate(ctx, out FhirResponseContext response);
 
         success.ShouldBeFalse();
-        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         response.SerializedOutcome.ShouldContain(urlId);
         response.SerializedOutcome.ShouldContain(bodyId);
     }
@@ -1420,7 +1420,7 @@ public class TestStrictModeIdSemantics
 
     [Theory]
     [MemberData(nameof(Configurations))]
-    public void PutBodyUrlIdMismatchStrictRejectsWith422(FhirReleases.FhirSequenceCodes version)
+    public void PutBodyUrlIdMismatchStrictRejectsWith400(FhirReleases.FhirSequenceCodes version)
     {
         IFhirStore store = GetStore(version);
         const string urlId = "strict-url-id";
@@ -1430,7 +1430,7 @@ public class TestStrictModeIdSemantics
         bool ok = store.InstanceUpdate(PutCtx(store, urlId, body), out FhirResponseContext response);
 
         ok.ShouldBeFalse();
-        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         response.SerializedOutcome.ShouldContain("http.html#update");
         response.SerializedOutcome.ShouldContain(urlId);
         response.SerializedOutcome.ShouldContain(bodyId);

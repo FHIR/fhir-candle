@@ -633,7 +633,7 @@ public partial class Sdk6ContractTests
         {
             "missing-instance" or "missing-instance-with-body" => ("GET", "Patient/missing/$validate", false),
             "missing-instance-post-body" => ("POST", "Patient/missing/$validate", false),
-            "parameters-type" => ("GET", "Parameters/$validate", true),
+            "parameters-type" => ("GET", "Parameters/$validate", false),
             "parameters-instance" => ("GET", "Parameters/focus/$validate", true),
             "unknown-type" => ("GET", "NotAResource/$validate", true),
             "unknown-type-instance" => ("GET", "NotAResource/focus/$validate", true),
@@ -648,6 +648,41 @@ public partial class Sdk6ContractTests
                 ? ValidationContent(version, format, "malformed")
                 : null;
         CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, method, path) { Format = format, Content = content });
+        if (kind == "parameters-type")
+        {
+            // $validate is defined for every resource type, so type-level dispatch on a type without a REST store
+            // (Parameters) reaches the POST-only method guard instead of the unsupported-type 404.
+            if (transport == CompatibilityTransport.Http)
+            {
+                AssertValidateGetRejection(replay, tenant, format, kind, response);
+            }
+            else
+            {
+                // Generic direct dispatch only routes URLs whose type has a store; it is unchanged (501).
+                WireContractAssertions.Status(HttpStatusCode.NotImplemented, response.Status);
+                Assert.False(response.Direct!.Success);
+                IFhirStore store = replay.GetOwnedStore(tenant.Name);
+                FhirRequestContext context = new()
+                {
+                    TenantName = tenant.Name,
+                    Store = store,
+                    HttpMethod = "GET",
+                    Url = tenant.BaseUrl + "/" + path,
+                    Authorization = null,
+                    Interaction = OperationInteraction("type"),
+                    ResourceType = "Parameters",
+                    OperationName = "$validate",
+                    SourceObject = new object(),
+                    SourceFormat = WireContractAssertions.MediaType(format),
+                    DestinationFormat = WireContractAssertions.MediaType(format),
+                };
+                bool success = InvokeOperationWrapper(store, "type", context, out FhirResponseContext direct);
+                Assert.Null(direct.Resource);
+                AssertValidateGetRejection(replay, tenant, format, "parameters-type-wrapper", DirectOperationResponse(success, direct));
+            }
+            await replay.StepAsync(BoundRead("focus-survives-parameters-type", tenant, format, focus, binding));
+            return;
+        }
         if (unsupportedType)
         {
             string[] parts = path.Split('/');

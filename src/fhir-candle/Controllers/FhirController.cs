@@ -367,7 +367,7 @@ public class FhirController : ControllerBase
             return;
         }
 
-        if (!store.SupportsResource(resourceName))
+        if (!store.SupportsTypeOperation(resourceName, "$" + opName))
         {
             await LogAndReturnError(Response, 404, $"GetTypeOperation <<< tenant {storeName} does not support resource {resourceName}!");
             return;
@@ -1016,7 +1016,7 @@ public class FhirController : ControllerBase
             return;
         }
 
-        if (!store.SupportsResource(resourceName))
+        if (!store.SupportsTypeOperation(resourceName, "$" + opName))
         {
             await LogAndReturnError(Response, 404, $"PostTypeOperation <<< tenant {storeName} does not support resource {resourceName}!");
             return;
