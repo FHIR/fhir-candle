@@ -288,6 +288,16 @@ public interface IFhirStore : IDisposable, IReadOnlyDictionary<string, IResource
     /// <returns>True if it succeeds, false if it fails.</returns>
     bool SupportsResource(string resourceName);
 
+    /// <summary>
+    /// Determines whether a type-level operation can be invoked on a resource type. True for any
+    /// type with a REST store, and also for a resource type without one when the operation is
+    /// defined for every resource type (e.g., <c>POST [base]/Parameters/$validate</c>).
+    /// </summary>
+    /// <param name="resourceName"> Name of the resource type.</param>
+    /// <param name="operationName">Name of the operation, including the leading '$'.</param>
+    /// <returns>True if the type-level operation can be dispatched.</returns>
+    bool SupportsTypeOperation(string resourceName, string operationName) => SupportsResource(resourceName);
+
     /// <summary>Attempts to get resource information.</summary>
     /// <param name="resource">    The resource.</param>
     /// <param name="resourceName">[out] Name of the resource.</param>

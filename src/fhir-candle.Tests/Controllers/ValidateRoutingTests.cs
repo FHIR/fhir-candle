@@ -19,8 +19,11 @@ namespace fhir.candle.Tests.Controllers;
 /// Phase 3 (H3) — Integration tests for $validate routing through the controller.
 /// Confirms that:
 ///   - POST /r4/Patient/$validate (type-level) returns 200 + OperationOutcome.
-///   - POST /r4/Parameters/$validate (wire-type-as-URL) remains 404.
-///   - A Parameters body on a proper system/type/instance route is unwrapped by
+///   - POST /r4/Parameters/$validate is a type-level invocation like any other:
+///     $validate is defined for every resource type, so a type without a REST
+///     store (Parameters) still dispatches to it. Other interactions on
+///     Parameters remain 404.
+///   - A Parameters body on any system/type/instance route is unwrapped by
 ///     the operation, not by a controller-side wire-type routing bypass.
 /// </summary>
 [Collection(CompatibilityHostCollection.Name)]
@@ -54,14 +57,9 @@ public class ValidateRoutingTests : IClassFixture<CandleWebApplicationFactory>
     [Fact]
     public async Task ValidateViaParametersWireTypeControllerRouting()
     {
-        // Per Phase 3 (H3) resolution: with the controller's Parameters wire-type bypass
-        // removed, the URL segment "Parameters" is no longer a valid resource-type segment
-        // in the FHIR REST API. The dispatcher (DoTypeOperation) treats "Parameters" as
-        // an unknown resource type and returns 404 — which is the spec-correct answer.
-        // Operations that need to accept Parameters-wrapped bodies are invoked via the
-        // proper URL shapes: /<tenant>/$<op> (system-level) or /<tenant>/<Type>/$<op>
-        // (type-level), and the operation itself unwraps the Parameters body via
-        // OpValidate.ExtractParametersResource.
+        // $validate's OperationDefinition applies to every resource type, so the type-level
+        // route works for Parameters even though Parameters has no REST store. The body is
+        // still a Parameters wrapper whose 'resource' parameter is the validation target.
         string body = "{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"resource\",\"resource\":{\"resourceType\":\"Patient\",\"gender\":\"male\"}}]}";
 
         using HttpRequestMessage request = new(HttpMethod.Post, "/fhir/r4/Parameters/$validate")
@@ -70,8 +68,33 @@ public class ValidateRoutingTests : IClassFixture<CandleWebApplicationFactory>
         };
 
         using HttpResponseMessage response = await _factory.Client.SendAsync(request);
+        string responseBody = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, responseBody);
+        responseBody.ShouldContain("\"All OK\"");
+    }
+
+    /// <summary>Opening type-level $validate on Parameters does not open any other Parameters interaction.</summary>
+    [Theory]
+    [InlineData("POST", "Parameters")]
+    [InlineData("GET", "Parameters")]
+    [InlineData("GET", "Parameters/some-id")]
+    [InlineData("PUT", "Parameters/some-id")]
+    [InlineData("POST", "Parameters/$subscription-status")]
+    [InlineData("POST", "Parameters/some-id/$validate")]
+    [InlineData("POST", "OperationOutcome/$not-an-operation")]
+    public async Task ParametersOtherInteractionsRemainUnsupported(string method, string path)
+    {
+        using HttpRequestMessage request = new(new HttpMethod(method), "/fhir/r4/" + path)
+        {
+            Content = method == "GET"
+                ? null
+                : new StringContent("{\"resourceType\":\"Parameters\",\"id\":\"some-id\"}", Encoding.UTF8, "application/fhir+json"),
+        };
+
+        using HttpResponseMessage response = await _factory.Client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound, await response.Content.ReadAsStringAsync());
     }
 
     /// <summary>Proper body wrapping is independent of the URL's resource-type segment.</summary>
@@ -95,7 +118,7 @@ public class ValidateRoutingTests : IClassFixture<CandleWebApplicationFactory>
         }
     }
 
-    /// <summary>All three versions accept a Parameters body on real operation routes, never the Parameters URL.</summary>
+    /// <summary>All three versions accept a Parameters body on every operation route, including the Parameters type URL.</summary>
     [Theory]
     [MemberData(nameof(ParametersRouteCases))]
     public async Task ParametersBodiesUseProperOperationRoutes(
@@ -120,11 +143,7 @@ public class ValidateRoutingTests : IClassFixture<CandleWebApplicationFactory>
             ? """{"resourceType":"Parameters","parameter":[{"name":"resource","resource":{"resourceType":"Patient","active":true}}]}"""
             : """<Parameters xmlns="http://hl7.org/fhir"><parameter><name value="resource"/><resource><Patient><active value="true"/></Patient></resource></parameter></Parameters>""";
         CompatibilityResponse response = await replay.SendAsync(new(name, "POST", route) { Format = format, Content = body });
-        Assert.Equal(route == "Parameters/$validate" ? HttpStatusCode.NotFound : HttpStatusCode.OK, response.Status);
-        if (route == "Parameters/$validate")
-        {
-            return;
-        }
+        Assert.Equal(HttpStatusCode.OK, response.Status);
         Assert.Equal(WireContractAssertions.MediaType(format), response.MediaType);
         if (format == CompatibilityFormat.Json)
         {

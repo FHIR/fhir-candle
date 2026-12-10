@@ -817,6 +817,35 @@ public partial class VersionedFhirStore : IFhirStore
     /// <returns>True if it succeeds, false if it fails.</returns>
     public bool SupportsResource(string resourceName) => _store.ContainsKey(resourceName);
 
+    /// <summary>
+    /// Determines whether a type-level operation can be invoked on a resource type: either the
+    /// type has a REST store, or the operation is defined for every resource type (type level
+    /// allowed and no resource restriction, e.g. $validate) and the type is a concrete FHIR
+    /// resource type of this version. Other interactions on store-less types remain unsupported.
+    /// </summary>
+    /// <param name="resourceName"> Name of the resource type.</param>
+    /// <param name="operationName">Name of the operation, including the leading '$'.</param>
+    /// <returns>True if the type-level operation can be dispatched.</returns>
+    public bool SupportsTypeOperation(string resourceName, string operationName) =>
+        _store.ContainsKey(resourceName) || IsAnyTypeOperation(resourceName, operationName);
+
+    /// <summary>Query if an operation applies to any concrete resource type (see <see cref="SupportsTypeOperation"/>).</summary>
+    private bool IsAnyTypeOperation(string resourceName, string operationName)
+    {
+        if (string.IsNullOrEmpty(resourceName) ||
+            string.IsNullOrEmpty(operationName) ||
+            !_operations.TryGetValue(operationName, out IFhirOperation? op) ||
+            !op.AllowResourceLevel ||
+            (op.SupportedResources.Count != 0))
+        {
+            return false;
+        }
+
+        return ModelInfo.IsKnownResource(resourceName) &&
+            (ModelInfo.GetTypeForFhirType(resourceName) is Type t) &&
+            !t.IsAbstract;
+    }
+
     public bool TryGetResourceInfo(object resource, out string resourceName, out string id)
     {
         if (resource is not Resource r)
@@ -2517,32 +2546,36 @@ public partial class VersionedFhirStore : IFhirStore
             return false;
         }
 
-        // FHIR REST: when both URL id and body id are present, they must agree.
-        // The request is syntactically valid (well-formed FHIR) but semantically
-        // inconsistent, so we return 422 Unprocessable Entity. R4 spec section
-        // 3.1.0.7.1 permits either 400 or 422 here. This rule is always-on
-        // (strict-independent) because the spec leaves the server no other choice.
+        // FHIR REST update: "If no id element is provided, or the id disagrees with
+        // the id in the URL, the server SHALL respond with an HTTP 400 error code".
+        // A URL/body id disagreement is always rejected. Under --strict we return the
+        // spec-mandated 400; the default returns 422, because the request is
+        // well-formed FHIR that is semantically inconsistent, and that distinction is
+        // more useful to clients.
         if (!string.IsNullOrEmpty(id) &&
             !string.IsNullOrEmpty(content.Id) &&
             !id.Equals(content.Id, StringComparison.Ordinal))
         {
+            HttpStatusCode mismatchSc = _config.Strict
+                ? HttpStatusCode.BadRequest
+                : HttpStatusCode.UnprocessableEntity;
             response = new()
             {
                 Outcome = SerializationUtils.BuildOutcomeForStrictRule(
-                    HttpStatusCode.UnprocessableEntity,
+                    mismatchSc,
                     $"URL id '{id}' does not match resource id '{content.Id}'",
                     StrictRuleCode.PutBodyIdMismatch,
                     _config.FhirVersion,
                     OperationOutcome.IssueType.Invalid),
-                StatusCode = HttpStatusCode.UnprocessableEntity,
+                StatusCode = mismatchSc,
             };
             return false;
         }
 
-        // FHIR REST §3.1.0.7: Resource.id SHALL be present in the body on PUT and
-        // SHALL equal the URL id. Under --strict we enforce this with 422; the
-        // lenient default (preserving historical behavior) stamps the URL id onto
-        // an empty body id and falls through.
+        // FHIR REST update: Resource.id SHALL be present in the body on PUT (same
+        // spec sentence as above). Under --strict we reject with the spec-mandated
+        // 400; the lenient default (preserving historical behavior) stamps the URL id
+        // onto an empty body id and falls through.
         if (!string.IsNullOrEmpty(id) && string.IsNullOrEmpty(content.Id))
         {
             if (_config.Strict)
@@ -2550,12 +2583,12 @@ public partial class VersionedFhirStore : IFhirStore
                 response = new()
                 {
                     Outcome = SerializationUtils.BuildOutcomeForStrictRule(
-                        HttpStatusCode.UnprocessableEntity,
+                        HttpStatusCode.BadRequest,
                         $"Resource.id is required on PUT and must equal the URL id '{id}'.",
                         StrictRuleCode.PutEmptyBodyId,
                         _config.FhirVersion,
                         OperationOutcome.IssueType.Required),
-                    StatusCode = HttpStatusCode.UnprocessableEntity,
+                    StatusCode = HttpStatusCode.BadRequest,
                 };
                 return false;
             }
@@ -3765,10 +3798,10 @@ public partial class VersionedFhirStore : IFhirStore
         }
         else if (!string.IsNullOrEmpty(ctx.SourceContent))
         {
-            // Structural validation must inspect invalid-but-parseable targets itself.
-            HttpStatusCode deserializeSc = SerializationUtils.TryDeserializeFhir(
-                ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage,
-                lenient: ctx.OperationName.Equals("$validate", StringComparison.Ordinal));
+            // $validate keeps the partial instance and reports its parse issues itself.
+            HttpStatusCode deserializeSc = ctx.OperationName.Equals("$validate", StringComparison.Ordinal)
+                ? ValidationParsing.TryDeserializeForValidation(ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage)
+                : SerializationUtils.TryDeserializeFhir(ctx.SourceContent, ctx.SourceFormat, out r, out exMessage);
 
             if ((!deserializeSc.IsSuccessful()) &&
                 (!op.AcceptsNonFhir))
@@ -3908,7 +3941,10 @@ public partial class VersionedFhirStore : IFhirStore
         FhirRequestContext ctx,
         out FhirResponseContext response)
     {
-        if (!_store.TryGetValue(ctx.ResourceType, out IVersionedResourceStore? rs))
+        // An operation defined for every resource type (e.g., $validate) can run at the type level
+        // for a resource type that has no REST store (e.g., Parameters); 'rs' is then null.
+        if (!_store.TryGetValue(ctx.ResourceType, out IVersionedResourceStore? rs) &&
+            !IsAnyTypeOperation(ctx.ResourceType, ctx.OperationName))
         {
             response = new()
             {
@@ -4014,10 +4050,10 @@ public partial class VersionedFhirStore : IFhirStore
         }
         else if (!string.IsNullOrEmpty(ctx.SourceContent))
         {
-            // Structural validation must inspect invalid-but-parseable targets itself.
-            HttpStatusCode deserializeSc = SerializationUtils.TryDeserializeFhir(
-                ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage,
-                lenient: ctx.OperationName.Equals("$validate", StringComparison.Ordinal));
+            // $validate keeps the partial instance and reports its parse issues itself.
+            HttpStatusCode deserializeSc = ctx.OperationName.Equals("$validate", StringComparison.Ordinal)
+                ? ValidationParsing.TryDeserializeForValidation(ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage)
+                : SerializationUtils.TryDeserializeFhir(ctx.SourceContent, ctx.SourceFormat, out r, out exMessage);
 
             if ((!deserializeSc.IsSuccessful()) &&
                 (!op.AcceptsNonFhir))
@@ -4260,10 +4296,10 @@ public partial class VersionedFhirStore : IFhirStore
         }
         else if (!string.IsNullOrEmpty(ctx.SourceContent))
         {
-            // Structural validation must inspect invalid-but-parseable targets itself.
-            HttpStatusCode deserializeSc = SerializationUtils.TryDeserializeFhir(
-                ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage,
-                lenient: ctx.OperationName.Equals("$validate", StringComparison.Ordinal));
+            // $validate keeps the partial instance and reports its parse issues itself.
+            HttpStatusCode deserializeSc = ctx.OperationName.Equals("$validate", StringComparison.Ordinal)
+                ? ValidationParsing.TryDeserializeForValidation(ctx.SourceContent, ctx.SourceFormat, out r, out string exMessage)
+                : SerializationUtils.TryDeserializeFhir(ctx.SourceContent, ctx.SourceFormat, out r, out exMessage);
 
             if ((!deserializeSc.IsSuccessful()) &&
                 (!op.AcceptsNonFhir))

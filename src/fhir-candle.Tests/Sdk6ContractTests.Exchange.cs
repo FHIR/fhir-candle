@@ -494,7 +494,7 @@ public partial class Sdk6ContractTests
             {
                 Format = format, Content = WithWireId(patient, format, "different-id"),
             },
-            HttpStatusCode.UnprocessableEntity, "invalid",
+            strict ? HttpStatusCode.BadRequest : HttpStatusCode.UnprocessableEntity, "invalid",
             $"URL id '{firstId}' does not match resource id 'different-id' (see http://hl7.org/fhir/{version}/http.html#update)");
         await replay.StepAsync(BoundRead("mismatch-did-not-replace", tenant, format, changed, current));
         await replay.StepAsync(MissingPatient("mismatch-did-not-create", tenant, format, "different-id"));
@@ -504,7 +504,7 @@ public partial class Sdk6ContractTests
         {
             await AssertExchangeFailure(replay, tenant, format, "strict-empty-put-id",
                 new CompatibilityRequest(tenant.Name, "PUT", $"Patient/{firstId}") { Format = format, Content = noId },
-                HttpStatusCode.UnprocessableEntity, "required",
+                HttpStatusCode.BadRequest, "required",
                 $"Resource.id is required on PUT and must equal the URL id '{firstId}'. (see http://hl7.org/fhir/{version}/http.html#update)");
             await AssertExchangeFailure(replay, tenant, format, "strict-duplicate-client-post",
                 new CompatibilityRequest(tenant.Name, "POST", "Patient") { Format = format, Content = changed },

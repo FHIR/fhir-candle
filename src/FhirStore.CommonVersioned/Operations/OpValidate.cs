@@ -128,10 +128,11 @@ public class OpValidate : IFhirOperation
         //   3. Otherwise                                        -> the focus (URL instance)
         //   4. Nothing                                          -> shape-error 422
         Resource? target = null;
+        int wrapperIndex = -1;
 
         if (bodyResource is Parameters p)
         {
-            target = ExtractParametersResource(p);
+            target = ExtractParametersResource(p, out wrapperIndex);
         }
         else if (bodyResource is not null)
         {
@@ -208,10 +209,10 @@ public class OpValidate : IFhirOperation
         OperationOutcome outcome = new()
         {
             Id = Guid.NewGuid().ToString(),
-            Issue = [],
+            Issue = ValidationIssues.Collect(_inspector, bodyResource, target, wrapperIndex, issues),
         };
 
-        if (issues.Count == 0)
+        if (outcome.Issue.Count == 0)
         {
             outcome.Issue.Add(new()
             {
@@ -220,29 +221,13 @@ public class OpValidate : IFhirOperation
                 Diagnostics = "All OK",
             });
         }
-        else
-        {
-            foreach (CodedValidationException vex in issues)
-            {
-                OperationOutcome.IssueComponent issue = new()
-                {
-                    Severity = vex.IssueSeverity,
-                    Code = vex.IssueType,
-                    Diagnostics = vex.BaseErrorMessage ?? vex.Message,
-                };
 
-                string? expression = !string.IsNullOrEmpty(vex.InstancePath)
-                    ? vex.InstancePath
-                    : (!string.IsNullOrEmpty(vex.MemberName) ? vex.MemberName : null);
-
-                if (!string.IsNullOrEmpty(expression))
-                {
-                    issue.Expression = [expression];
-                }
-
-                outcome.Issue.Add(issue);
-            }
-        }
+        // BEGIN temporal/base64 lexical rules hook — see ValidatePrimitiveLexicalRules.cs.
+        // Runs after SDK issues are mapped and before mode/profile informational issues:
+        // drops SDK leap-second false positives, adds hour-24 / time-without-seconds /
+        // empty-base64Binary errors, and keeps the "All OK" marker consistent.
+        ValidatePrimitiveLexicalRules.Apply(target, outcome);
+        // END temporal/base64 lexical rules hook.
 
         // M1 — characterize 'mode' and 'profile' parameters from a Parameters wrapper.
         // Both are accepted by the operation definition but ignored by this
@@ -280,18 +265,23 @@ public class OpValidate : IFhirOperation
     /// Extracts the embedded resource from the 'resource' parameter inside a Parameters wrapper.
     /// </summary>
     /// <param name="parameters">The Parameters instance.</param>
+    /// <param name="index">     [out] Index of the 'resource' parameter, or -1.</param>
     /// <returns>The embedded resource, or null if not present.</returns>
-    private static Resource? ExtractParametersResource(Parameters parameters)
+    private static Resource? ExtractParametersResource(Parameters parameters, out int index)
     {
+        index = -1;
+
         if (parameters.Parameter is null)
         {
             return null;
         }
 
-        foreach (Parameters.ParameterComponent pc in parameters.Parameter)
+        for (int i = 0; i < parameters.Parameter.Count; i++)
         {
-            if (string.Equals(pc.Name, "resource", StringComparison.Ordinal) && pc.Resource is not null)
+            Parameters.ParameterComponent? pc = parameters.Parameter[i];
+            if ((pc is not null) && string.Equals(pc.Name, "resource", StringComparison.Ordinal) && pc.Resource is not null)
             {
+                index = i;
                 return pc.Resource;
             }
         }

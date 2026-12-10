@@ -1,4 +1,4 @@
-// <copyright file="DateSearchLiteral.cs" company="Microsoft Corporation">
+﻿// <copyright file="DateSearchLiteral.cs" company="Microsoft Corporation">
 //     Copyright (c) Microsoft Corporation. All rights reserved.
 //     Licensed under the MIT License (MIT). See LICENSE in the repo root for license information.
 // </copyright>
@@ -84,7 +84,11 @@ internal static class DateSearchLiteral
 
         // Preserve the effective ISO forms of the original length gate. In particular,
         // accepted offset minutes use the same one-second width as seconds literals.
-        if (text.Length is not (19 or 20 or 22 or 23 or 24 or 25 or 27 or 28 or 29 or 30))
+        // Fractions at or beyond tick precision (7+ digits, e.g. the .NET round-trip form
+        // "ss.fffffff+00:00", or more than 9 digits) bypass the length gate; their offset is
+        // still validated by TryParseOffset and their width clamps to one tick below.
+        if (!HasTickPrecisionFraction(text) &&
+            text.Length is not (19 or 20 or 22 or 23 or 24 or 25 or 27 or 28 or 29 or 30))
         {
             return false;
         }
@@ -97,17 +101,27 @@ internal static class DateSearchLiteral
             }
 
             ticks += second * TimeSpan.TicksPerSecond;
+            width = TimeSpan.TicksPerSecond;
             suffix = suffix[3..];
             if (!suffix.IsEmpty && suffix[0] is '.' or ',')
             {
+                // Use exact integer ticks, truncating digits beyond tick resolution so a
+                // value never leaves the second (or year) it names, e.g. "...59.99999999Z".
                 int i = 1;
-                double fraction = 0;
-                double place = 0.1;
+                long fractionTicks = 0;
+                long place = TimeSpan.TicksPerSecond / 10;
                 while (i < suffix.Length && char.IsAsciiDigit(suffix[i]))
                 {
-                    // Match DateTime's digit-by-digit rounding, including binary midpoint behavior.
-                    fraction += (suffix[i] - '0') * place;
-                    place *= 0.1;
+                    fractionTicks += (suffix[i] - '0') * place;
+                    place /= 10;
+
+                    // The implicit range of a fraction with n digits is 10^-n seconds wide,
+                    // clamped at the one-tick resolution of DateTimeOffset (7+ digits).
+                    if (width > 1)
+                    {
+                        width /= 10;
+                    }
+
                     i++;
                 }
 
@@ -116,13 +130,35 @@ internal static class DateSearchLiteral
                     return false;
                 }
 
-                ticks += (long)Math.Round(fraction * TimeSpan.TicksPerSecond);
+                ticks += fractionTicks;
                 suffix = suffix[i..];
             }
         }
 
-        width = TimeSpan.TicksPerSecond;
+        else
+        {
+            // Offset forms without seconds keep the legacy one-second width.
+            width = TimeSpan.TicksPerSecond;
+        }
+
         return TryParseOffset(suffix, out offsetTicks);
+    }
+
+    /// <summary>Determines whether a time literal has a seconds fraction of seven or more digits.</summary>
+    private static bool HasTickPrecisionFraction(ReadOnlySpan<char> text)
+    {
+        if (text.Length <= 20 || text[16] != ':' || text[19] is not ('.' or ','))
+        {
+            return false;
+        }
+
+        int digits = 0;
+        while (20 + digits < text.Length && char.IsAsciiDigit(text[20 + digits]))
+        {
+            digits++;
+        }
+
+        return digits >= 7;
     }
 
     private static bool TryParseOffset(ReadOnlySpan<char> text, out long ticks)

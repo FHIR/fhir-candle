@@ -1,5 +1,10 @@
 * Work in Progress
 
+* v2026.1210.1315
+  * **Validation:** `POST [base]/Parameters/$validate` is supported; other Parameters interactions remain `404`. `$validate` again reports JSON objects or arrays where a primitive belongs, which had been silently dropped since the SDK 6 migration. Issue expressions use FHIRPath `ofType()` for choice elements, e.g. `Parameters.parameter[0].value.ofType(boolean)`, and empty arrays and null entries point at the offending element. Null filler in `_x` arrays aligned with values is accepted, and an element with only an `id` fails ele-1. Temporal literals reject hour `24` and time without seconds, and accept leap seconds (`:60`) and more than nine fractional digits. Empty `base64Binary` is rejected. See [`$validate`](docs/user/operations/validate.md).
+  * **Search:** date searches use the full implicit range of stored values. A `Period.end` or `Timing` event covers its whole precision (for example `2028-06` runs to the end of June). `Timing` merges events with `repeat.boundsPeriod`. A fractional-second value spans only its own precision (`.999` is one millisecond wide), and digits beyond tick resolution are truncated instead of rounded.
+  * **Strict mode:** under `--strict`, a PUT whose body id is missing or differs from the URL id returns `400`, as the FHIR update rules require. The default still rejects a mismatch with `422`. See [strict mode](docs/user/strict-mode.md).
+
 * v2026.1124.1345
   * **Runtime:** the tool targets .NET 10 and 11; .NET 8 and 9 are no longer supported. Building from source requires the .NET 11 SDK. Both container variants use .NET 11.
   * **Search:** type, system, and compartment searches page caller-visible matches with `_count` and `_offset`. Follow the `next` link with GET, including after a form POST. Totals and page boundaries exclude included resources. Fixed composite AND filters, decimal `ap` comparisons, and date ranges at UTC limits; reverse-chain searches reuse results within a type search.

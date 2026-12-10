@@ -14,8 +14,8 @@ names the override.
 
 | Behavior | Status code | Lenient default | Spec |
 |---|---|---|---|
-| `PUT` body missing `Resource.id` | 422 | Stamps the URL id onto the supplied resource | `http.html#update` |
-| `PUT` body id ≠ URL id (always on) | 422 | Same — always rejected | `http.html#update` |
+| `PUT` body missing `Resource.id` | 400 | Stamps the URL id onto the supplied resource | `http.html#update` |
+| `PUT` body id ≠ URL id (always on) | 400 | Rejected with 422 (well-formed but inconsistent) | `http.html#update` |
 | `POST` create with client-supplied `Resource.id` | 400 | Assigns a server id regardless of `--create-existing-id` | `http.html#create` |
 | `PUT` on a missing resource id | 404 | Creates as update (with `--create-as-update`) | `http.html#upsert` |
 | `Resource.id` not matching `[A-Za-z0-9\-\.]{1,64}` | 400 (or 422 at parse) | Best-effort accept | `datatypes.html#id` |
