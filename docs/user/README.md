@@ -16,6 +16,8 @@ instead.
   posture for conformance test rigs.
 - [Subscriptions reference implementation](subscriptions-ri.md) — run the RI,
   configure subscription lifetimes and delivery limits, and set up Zulip.
+- [Digital signatures](digital-signatures.md) — sign, counter-sign, and verify
+  test Bundles and canonicals for the January 2027 Connectathon track.
 - [Using OpenTelemetry](opentelemetry.md) — export traces via
   `--otel-otlp-endpoint` / `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
@@ -26,6 +28,8 @@ See the [operations index](operations/README.md) for all documented operations.
 - [`$validate`](operations/validate.md) — structural resource validation.
 - [`$convert`](operations/convert.md) — parse and re-serialize a resource.
 - [`$test-if-fhir`](operations/test-if-fhir.md) — is a payload parseable FHIR?
+- [`$sign`, `$counter-sign`, `$verify`](digital-signatures.md) — test digital
+  signatures.
 - [`$feature-query`](operations/feature-query.md) — query supported capability
   features.
 - [`$reset-store`](operations/reset-store.md) — delete all non-protected

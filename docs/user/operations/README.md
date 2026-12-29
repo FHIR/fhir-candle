@@ -14,6 +14,15 @@ response semantics, and worked examples.
 - [`$feature-query`](feature-query.md) — query the server's supported capability
   features.
 
+## Digital signatures (test only)
+
+- [`$sign`](../digital-signatures.md#scenario-1-signed-bundle) — sign a `Bundle`
+  or package and sign a canonical resource.
+- [`$counter-sign`](../digital-signatures.md#scenario-2-counter-signature) — sign
+  a `Bundle` and its last signing `Provenance`.
+- [`$verify`](../digital-signatures.md#reading-verify-output) — check embedded
+  signatures for integrity, not trust.
+
 ## Store management
 
 - [`$reset-store`](reset-store.md) — delete all non-protected resources.

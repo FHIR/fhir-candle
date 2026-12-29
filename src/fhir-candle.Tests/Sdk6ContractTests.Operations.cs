@@ -310,7 +310,7 @@ public partial class Sdk6ContractTests
         foreach (OperationContract op in expected)
         {
             string definition = Assert.Single(definitions, definition => ExchangePrimitive(definition, format, "code") == op.Name[1..]);
-            Assert.Equal(op.Name, ExchangePrimitive(definition, format, "name"));
+            Assert.Equal(op.DefinitionName ?? op.Name, ExchangePrimitive(definition, format, "name"));
             Assert.Equal(op.Canonical, ExchangePrimitive(definition, format, "url"));
             Assert.Equal("operation", ExchangePrimitive(definition, format, "kind"));
             Assert.Equal("draft", ExchangePrimitive(definition, format, "status"));
@@ -344,6 +344,13 @@ public partial class Sdk6ContractTests
             {
                 Assert.Equal(new[] { "resource", "mode", "profile", "return" },
                     ExchangeRepeated(definition, format, "parameter").Select(parameter => ExchangePrimitive(parameter, format, "name")));
+            }
+            else if (op.Name is "$sign" or "$counter-sign" or "$verify")
+            {
+                string[] parameters = ExchangeRepeated(definition, format, "parameter");
+                string[] names = op.Name == "$verify" ? ["resource", "return"] : ["resource", "format", "return"];
+                Assert.Equal(names, parameters.Select(parameter => ExchangePrimitive(parameter, format, "name")));
+                Assert.Equal(op.Name == "$verify" ? "Parameters" : "Bundle", ExchangePrimitive(parameters[^1], format, "type"));
             }
         }
 
@@ -1045,7 +1052,7 @@ public partial class Sdk6ContractTests
 
     private sealed record OperationContract(
         string Name, string Canonical, bool System, bool Type, bool Instance, bool Get, bool AffectsState,
-        string[] Resources, string Package = "", string Version = "0.0.1", string? SuppliedId = null);
+        string[] Resources, string Package = "", string Version = "0.0.1", string? SuppliedId = null, string? DefinitionName = null);
 
     private static OperationContract[] OperationContracts(FhirReleases.FhirSequenceCodes version, bool pas)
     {
@@ -1056,6 +1063,12 @@ public partial class Sdk6ContractTests
         [
             new("$validate", "http://hl7.org/fhir/OperationDefinition/Resource-validate", true, true, true, false, false, []),
             new("$convert", "http://hl7.org/fhir/OperationDefinition/Resource-convert", true, false, false, false, false, []),
+            new("$sign", "https://fhir-candle.org/OperationDefinition/sign", true, false, false, false, false, [],
+                Version: "1.0.0", DefinitionName: "OpSign"),
+            new("$counter-sign", "https://fhir-candle.org/OperationDefinition/counter-sign", true, false, false, false, false, [],
+                Version: "1.0.0", DefinitionName: "OpCounterSign"),
+            new("$verify", "https://fhir-candle.org/OperationDefinition/verify", true, false, false, false, false, [],
+                Version: "1.0.0", DefinitionName: "OpVerify"),
             new("$events", subscriptionRoot + "events", false, false, true, true, false, ["Subscription"]),
             new("$status", subscriptionRoot + "status", false, true, true, true, false, ["Subscription"]),
             new("$subscription-hook", "http://argo.run/fhir/OperationDefinition/subscription-hook", true, false, false, false, true, []),
