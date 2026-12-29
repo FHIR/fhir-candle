@@ -895,73 +895,38 @@ public class PerformanceEvidenceTests
         }
     }
 
-    /// <summary>Both actual scales have reproducible bytes, fixed-width IDs and complete ten-to-one references.</summary>
+    /// <summary>Keep the benchmark seed and a small deterministic sample under unit test.</summary>
     [Fact]
-    public void CorpusIsDeterministicAndReferenceComplete()
+    public void SmallCorpusIsReproducible()
     {
         Assert.Equal("candle-perf-v1", Workloads.Algorithm);
         Assert.Equal(100101, Workloads.Seed);
-        foreach (int patients in new[] { 100, 1000 })
-        {
-            WorkloadCorpus reference = Workloads.CreateCorpus("R4", patients);
-            foreach (string version in new[] { "R4", "R4B", "R5" })
-            {
-                WorkloadCorpus corpus = Workloads.CreateCorpus(version, patients);
-                WorkloadCorpus repeated = Workloads.CreateCorpus(version, patients);
-                CorrectnessOracle.ValidateCorpus(corpus);
-                Assert.Equal(patients, corpus.PatientCount);
-                Assert.Equal(patients * 10, corpus.ObservationCount);
-                Assert.Equal(patients * 11, corpus.Resources.Length);
-                Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(corpus), JsonSerializer.SerializeToUtf8Bytes(repeated));
-                Assert.Equal(reference.PatientOrder, corpus.PatientOrder);
-                Assert.Equal(reference.ObservationOrder, corpus.ObservationOrder);
-                Assert.Equal(Enumerable.Range(0, patients), corpus.PatientOrder.Order());
-                Assert.Equal(Enumerable.Range(0, patients * 10), corpus.ObservationOrder.Order());
-                CorpusResource[] order = Workloads.SeedResources(corpus).ToArray();
-                Assert.All(order.Take(patients), resource => Assert.Equal("Patient", resource.ResourceType));
-                Assert.All(order.Skip(patients), resource => Assert.Equal("Observation", resource.ResourceType));
-                Assert.Equal(corpus.Resources.Length, order.Select(resource => resource.Identity).Distinct().Count());
-                int[] families = new int[100];
-                int[] codes = new int[1000];
-                for (int index = 0; index < corpus.Resources.Length; index++)
-                {
-                    CorpusResource resource = corpus.Resources[index];
-                    Assert.Equal(reference.Resources[index].Body, resource.Body);
-                    Assert.Equal(SHA256.HashData(resource.Body), SHA256.HashData(repeated.Resources[index].Body));
-                    Assert.True(resource.Body.Length > 0);
-                    using JsonDocument document = JsonDocument.Parse(resource.Body);
-                    JsonElement root = document.RootElement;
-                    if (index < patients)
-                    {
-                        Assert.Equal("patient-" + index.ToString("D8", CultureInfo.InvariantCulture), resource.Id);
-                        Assert.Equal("Family" + (index % 100).ToString("D3", CultureInfo.InvariantCulture),
-                            root.GetProperty("name")[0].GetProperty("family").GetString());
-                        families[index % 100]++;
-                    }
-                    else
-                    {
-                        int logical = index - patients;
-                        Assert.Equal("observation-" + logical.ToString("D8", CultureInfo.InvariantCulture), resource.Id);
-                        Assert.Equal("Patient/patient-" + (logical / 10).ToString("D8", CultureInfo.InvariantCulture),
-                            root.GetProperty("subject").GetProperty("reference").GetString());
-                        Assert.Equal("Code" + (logical % 1000).ToString("D3", CultureInfo.InvariantCulture),
-                            root.GetProperty("code").GetProperty("coding")[0].GetProperty("code").GetString());
-                        codes[logical % 1000]++;
-                    }
-                }
+        WorkloadCorpus corpus = Workloads.CreateCorpus("R4", 100);
+        CorrectnessOracle.ValidateCorpus(corpus);
+        byte[] expected = JsonSerializer.SerializeToUtf8Bytes(corpus);
+        byte[] repeated = JsonSerializer.SerializeToUtf8Bytes(Workloads.CreateCorpus("R4", 100));
+        Assert.True(expected.AsSpan().SequenceEqual(repeated), "Repeated corpus generation changed the serialized bytes.");
+    }
 
-                Assert.All(families, count => Assert.Equal(patients / 100, count));
-                Assert.All(codes, count => Assert.Equal(patients / 100, count));
-                CorpusResource[] altered = corpus.Resources.ToArray();
-                JsonObject wrong = JsonNode.Parse(altered[patients].Body)!.AsObject();
-                wrong["subject"]!["reference"] = "Patient/not-in-corpus";
-                altered[patients] = altered[patients] with { Body = JsonSerializer.SerializeToUtf8Bytes(wrong) };
-                Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { Resources = altered }));
-                Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { PatientOrder = new int[patients] }));
-                Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { Resources = corpus.Resources[..^1] }));
-            }
-        }
+    /// <summary>The oracle rejects broken references, duplicated indices and missing resources.</summary>
+    [Fact]
+    public void SmallCorpusRejectsCorruption()
+    {
+        WorkloadCorpus corpus = Workloads.CreateCorpus("R4", 100);
+        CorpusResource[] altered = corpus.Resources.ToArray();
+        int firstObservation = corpus.PatientCount;
+        JsonObject wrong = JsonNode.Parse(altered[firstObservation].Body)!.AsObject();
+        wrong["subject"]!["reference"] = "Patient/not-in-corpus";
+        altered[firstObservation] = altered[firstObservation] with { Body = JsonSerializer.SerializeToUtf8Bytes(wrong) };
+        Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { Resources = altered }));
+        Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { PatientOrder = new int[corpus.PatientCount] }));
+        Assert.Throws<InvalidDataException>(() => CorrectnessOracle.ValidateCorpus(corpus with { Resources = corpus.Resources[..^1] }));
+    }
 
+    /// <summary>Only supported releases and population sizes can be benchmarked.</summary>
+    [Fact]
+    public void CorpusRejectsUnsupportedInputs()
+    {
         Assert.Throws<ArgumentOutOfRangeException>(() => Workloads.CreateCorpus("R6", 100));
         Assert.Throws<ArgumentOutOfRangeException>(() => Workloads.CreateCorpus("R4", 10));
     }

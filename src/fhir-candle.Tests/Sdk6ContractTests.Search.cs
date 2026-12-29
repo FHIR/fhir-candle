@@ -111,10 +111,9 @@ public partial class Sdk6ContractTests
         }
     }
 
-    /// <summary>Reference spellings and each synthesized-reference consumer have separately observable rows.</summary>
-    public static IEnumerable<object[]> SearchLocalReferenceCases => SearchRows(
+    private static readonly string[] _localReferenceKinds =
         ["relative", "absolute", "foreign-authority", "foreign-tenant", "prefix-lookalike", "prefix-descendant",
-         "urn", "oid", "typed", "canonical", "reverse-chain", "revinclude", "compartment", "compartment-type"]);
+         "urn", "oid", "typed", "canonical", "reverse-chain", "revinclude", "compartment", "compartment-type"];
 
     /// <summary>Only the direct generic dispatcher has this explicitly unsupported boundary.</summary>
     public static IEnumerable<object[]> SearchGenericCompartmentCases =>
@@ -716,24 +715,29 @@ public partial class Sdk6ContractTests
 
     /// <summary>Only this store's base is equivalent to a typed relative reference; foreign references remain exact identities.</summary>
     [Theory]
-    [MemberData(nameof(SearchLocalReferenceCases))]
+    [MemberData(nameof(SearchCases))]
     public async Task LocalReferenceEquivalenceRejectsForeignBases(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
-        CompatibilityFormat format,
-        string kind)
+        CompatibilityFormat format)
     {
         Assert.NotEmpty(label);
         CompatibilityTenant oakTenant = Tenant(version, $"refs-oak-{VersionName(version)}");
         CompatibilityTenant elmTenant = Tenant(version, $"refs-elm-{VersionName(version)}");
         SearchGraph oak = LocalReferenceControlGraph(oakTenant, elmTenant, format);
         SearchGraph elm = LocalReferenceControlGraph(elmTenant, oakTenant, format);
-        await using CompatibilityReplay replay = new(SearchScenario($"local-reference-control-{kind}", oak, elm), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("local-reference-control", oak, elm), transport);
         await replay.RunAsync();
+        await Assert.AllAsync(_localReferenceKinds, kind => AssertLocalReferenceKind(replay, oak, elm, kind));
+    }
+
+    private static async Task AssertLocalReferenceKind(
+        CompatibilityReplay replay, SearchGraph oak, SearchGraph elm, string kind)
+    {
         foreach ((SearchGraph graph, CompatibilityTenant sibling, string pass) in new[]
         {
-            (oak, elmTenant, "oak-first"), (elm, oakTenant, "elm"), (oak, elmTenant, "oak-again"),
+            (oak, elm.Tenant, "oak-first"), (elm, oak.Tenant, "elm"), (oak, elm.Tenant, "oak-again"),
         })
         {
             string[] local = ["Observation/relative", "Observation/absolute"];
@@ -976,13 +980,13 @@ public partial class Sdk6ContractTests
         Assert.Equal(192, SearchFormCases.Count());
         Assert.Equal(84, SearchPresenceCases.Count());
         Assert.Equal(36, SearchInclusionCases.Count());
-        Assert.Equal(168, SearchLocalReferenceCases.Count());
+        Assert.Equal(14, _localReferenceKinds.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(12, SearchCases.Count());
         Assert.Equal(6, SearchGenericCompartmentCases.Count());
         foreach (IEnumerable<object[]> cases in new[]
         {
             SearchReverseChainCases, SearchFormCases, SearchPresenceCases, SearchInclusionCases,
-            SearchLocalReferenceCases, SearchCases, SearchGenericCompartmentCases,
+            SearchCases, SearchGenericCompartmentCases,
         })
         {
             object[][] rows = cases.ToArray();

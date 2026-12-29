@@ -1028,6 +1028,12 @@ is needed for reproduction. Event logs support the historical diagnosis only.
 
 ### Full deterministic workload and preflight lifecycle
 
+The corpus unit tests use 100 R4 patients to check reproducibility and
+rejection of corrupted data. Separate checks reject unsupported inputs.
+The case matrix still exercises both sizes across all three releases.
+Benchmark preparation validates every generated corpus, and reload checks
+the saved bytes against regenerated inputs.
+
 `CreateCorpus`, `CreateCases` and `CreateNotification` use BCL UTF-8 JSON,
 not a Firely serializer. Algorithm **`candle-perf-v1`**, seed **`100101`**, and
 the four-operation preflight batch are fixed, not seed-manifest options.

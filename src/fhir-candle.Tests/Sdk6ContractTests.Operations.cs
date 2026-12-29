@@ -44,20 +44,9 @@ public partial class Sdk6ContractTests
         "ignored-valid", "ignored-invalid", "no-body", "no-target", "malformed",
     ];
 
-    /// <summary>Each target/route/version/format/boundary has its own executable row.</summary>
-    public static IEnumerable<object[]> OperationValidationCases
-    {
-        get
-        {
-            foreach (object[] row in OperationRows("validate", _validationKinds))
-            {
-                foreach (string route in new[] { "system", "type", "instance" })
-                {
-                    yield return [$"{row[0]} / {route}", row[1], row[2], row[3], row[4], route];
-                }
-            }
-        }
-    }
+    /// <summary>Each route shares a read-only replay across validation targets.</summary>
+    public static IEnumerable<object[]> OperationValidationCases =>
+        OperationRows("validate", ["system", "type", "instance"]);
 
     /// <summary>Store observation must use the same store as the declared request boundary.</summary>
     public static IEnumerable<object[]> OperationBoundaryCases => OperationRows("owned-store", ["identity"]);
@@ -144,7 +133,6 @@ public partial class Sdk6ContractTests
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
         string route)
     {
         Assert.NotEmpty(label);
@@ -162,6 +150,20 @@ public partial class Sdk6ContractTests
                 ResourceResponse("seed-focus", focus, focusBinding, HttpStatusCode.Created)));
         }
 
+        await Assert.AllAsync(_validationKinds, kind => AssertValidationTarget(
+            replay, tenant, format, label, route, kind, focus, focusBinding));
+    }
+
+    private static async Task AssertValidationTarget(
+        CompatibilityReplay replay,
+        CompatibilityTenant tenant,
+        CompatibilityFormat format,
+        string label,
+        string route,
+        string kind,
+        string focus,
+        GeneratedResourceExpectation focusBinding)
+    {
         bool missingCode = kind.Contains("missing-required", StringComparison.Ordinal) || kind == "ignored-invalid";
         string resourceType = missingCode ? "Observation" : "Patient";
         string path = route switch
@@ -171,7 +173,7 @@ public partial class Sdk6ContractTests
             "instance" => "Patient/focus/$validate",
             _ => throw new ArgumentOutOfRangeException(nameof(route)),
         };
-        string? content = ValidationContent(version, format, kind);
+        string? content = ValidationContent(tenant.Version, format, kind);
         CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, "POST", path)
         {
             Format = format,
@@ -183,7 +185,7 @@ public partial class Sdk6ContractTests
         if (kind == "malformed")
         {
             Assert.True(response.Status == HttpStatusCode.UnsupportedMediaType, context);
-            AssertOperationOutcome(replay, tenant, format, "malformed", response,
+            AssertOperationOutcome(replay, tenant, format, kind, response,
                 HttpStatusCode.UnsupportedMediaType, false, false, [new("error", "invalid")]);
             string outcome = OperationOutcomeBody(response);
             Assert.Contains("does not consume non-FHIR content.", outcome, StringComparison.Ordinal);
@@ -192,7 +194,7 @@ public partial class Sdk6ContractTests
         else if ((kind is "no-body" or "no-target") && route != "instance")
         {
             Assert.True(response.Status == HttpStatusCode.UnprocessableEntity, context);
-            AssertOperationOutcome(replay, tenant, format, "no-target", response,
+            AssertOperationOutcome(replay, tenant, format, kind, response,
                 HttpStatusCode.UnprocessableEntity, false, true,
                 [new("error", "invalid", "$validate requires a target resource: either an instance focus (URL), a 'resource' parameter inside a Parameters body, or a resource as the request body.")]);
         }
@@ -211,7 +213,7 @@ public partial class Sdk6ContractTests
                 issues.Add(new("information", "informational", "Parameter 'mode' is currently ignored by this $validate implementation."));
                 issues.Add(new("information", "informational", "Parameter 'profile' is currently ignored by this $validate implementation."));
             }
-            AssertOperationOutcome(replay, tenant, format, "validation", response, HttpStatusCode.OK, true, true, issues);
+            AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.OK, true, true, issues);
             if (missingCode || primitive || narrative)
             {
                 string issue = ExchangeRepeated(ExchangeResource(response), format, "issue")[0];
@@ -227,14 +229,14 @@ public partial class Sdk6ContractTests
         // Validation is stateless, including body-over-focus and invalid-body paths.
         if (route == "instance")
         {
-            await replay.StepAsync(BoundRead("focus-survives", tenant, format, focus, focusBinding));
+            await replay.StepAsync(BoundRead(kind + "-focus-survives", tenant, format, focus, focusBinding));
         }
         else
         {
             foreach (string type in new[] { "Patient", "Observation" })
             {
                 CompatibilityResponse search = await replay.SendAsync(new(tenant.Name, "GET", type) { Format = format });
-                AssertExchangeContainer(replay, tenant, format, $"after-validation-{type}", search, "Bundle", string.Empty);
+                AssertExchangeContainer(replay, tenant, format, $"after-{kind}-{type}", search, "Bundle", string.Empty);
                 Assert.Equal(0, SearchTotal(ExchangeResource(search), format));
                 Assert.False(ExchangeHasMember(ExchangeResource(search), format, "entry"));
             }
@@ -1018,7 +1020,8 @@ public partial class Sdk6ContractTests
     [Fact]
     public void OperationTheoryDataIsNonEmptyAndLabeled()
     {
-        Assert.Equal(468, OperationValidationCases.Count());
+        Assert.Equal(36, OperationValidationCases.Count());
+        Assert.Equal(13, _validationKinds.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(12, OperationBoundaryCases.Count());
         Assert.Equal(24, OperationDiscoveryCases.Count());
         Assert.Equal(204, OperationRouteCases.Count());
