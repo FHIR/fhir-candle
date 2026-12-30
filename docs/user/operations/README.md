@@ -18,10 +18,13 @@ response semantics, and worked examples.
 
 - [`$sign`](../digital-signatures.md#scenario-1-signed-bundle) — sign a `Bundle`
   or package and sign a canonical resource.
-- [`$counter-sign`](../digital-signatures.md#scenario-2-counter-signature) — sign
-  a `Bundle` and its last signing `Provenance`.
+- [`$counter-sign`](../digital-signatures.md#scenario-2-counter-signature) —
+  counter-sign the last signature in a `Bundle`.
+- [`$sign` and `$counter-sign` with `format=jades`](../digital-signatures.md#native-jades)
+  — native JAdES signatures, counter-signatures, and test time-stamps, for JSON
+  Bundles only.
 - [`$verify`](../digital-signatures.md#reading-verify-output) — check embedded
-  signatures for integrity, not trust.
+  signatures and time-stamps for integrity, not trust.
 
 ## Store management
 

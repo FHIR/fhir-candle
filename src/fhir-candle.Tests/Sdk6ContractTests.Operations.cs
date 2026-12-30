@@ -348,7 +348,7 @@ public partial class Sdk6ContractTests
             else if (op.Name is "$sign" or "$counter-sign" or "$verify")
             {
                 string[] parameters = ExchangeRepeated(definition, format, "parameter");
-                string[] names = op.Name == "$verify" ? ["resource", "return"] : ["resource", "format", "return"];
+                string[] names = op.Name == "$verify" ? ["resource", "return"] : ["resource", "format", "timestamp", "return"];
                 Assert.Equal(names, parameters.Select(parameter => ExchangePrimitive(parameter, format, "name")));
                 Assert.Equal(op.Name == "$verify" ? "Parameters" : "Bundle", ExchangePrimitive(parameters[^1], format, "type"));
             }

@@ -17,7 +17,7 @@ using System.Xml.Linq;
 namespace FhirCandle.Operations;
 
 /// <summary>Detached signatures for the interoperability track. Embedded keys establish integrity only.</summary>
-internal static class SignatureProfile
+internal static partial class SignatureProfile
 {
     internal const string Jose = "application/jose";
     internal const string Dsig = "application/pkcs7-signature";
@@ -43,6 +43,12 @@ internal static class SignatureProfile
             return false;
         }
 
+        return SupportedTarget(signature, xml, false, out plainJson);
+    }
+
+    private static bool SupportedTarget(Hl7.Fhir.Model.Signature signature, bool xml, bool lexical, out bool plainJson)
+    {
+        plainJson = false;
         string[] fields = (signature.TargetFormat ?? string.Empty).Split(';', StringSplitOptions.TrimEntries);
         if (!fields[0].Equals(xml ? "application/fhir+xml" : "application/fhir+json", StringComparison.OrdinalIgnoreCase))
         {
@@ -71,7 +77,7 @@ internal static class SignatureProfile
                 charset = true;
             }
             else if (!found && pair[0].Equals("canonicalization", StringComparison.OrdinalIgnoreCase) &&
-                (value == (xml ? XmlTarget : JsonTarget).Split('"')[1] ||
+                (lexical ? value == Lexical : value == (xml ? XmlTarget : JsonTarget).Split('"')[1] ||
                  (!xml && value == "http://hl7.org/fhir/canonicalization/json")))
             {
                 plainJson = value.EndsWith("/json", StringComparison.Ordinal);
@@ -167,13 +173,13 @@ internal static class SignatureProfile
         return result.Append('"').ToString();
     }
 
-    private static string Json(JsonElement node, bool plain) => node.ValueKind switch
+    private static string Json(JsonElement node, bool plain, bool lexical = false) => node.ValueKind switch
     {
         JsonValueKind.Object => "{" + string.Join(",", node.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
             .Select(p => Quote(p.Name) + ":" + (!plain && p.Name == "div" && p.Value.ValueKind == JsonValueKind.String
-                ? Quote(Encoding.UTF8.GetString(CanonicalXml(p.Value.GetString()!))) : Json(p.Value, plain)))) + "}",
-        JsonValueKind.Array => "[" + string.Join(",", node.EnumerateArray().Select(n => Json(n, plain))) + "]",
-        JsonValueKind.Number => Number(node.GetDouble()),
+                ? Quote(Encoding.UTF8.GetString(CanonicalXml(p.Value.GetString()!))) : Json(p.Value, plain, lexical)))) + "}",
+        JsonValueKind.Array => "[" + string.Join(",", node.EnumerateArray().Select(n => Json(n, plain, lexical))) + "]",
+        JsonValueKind.Number => lexical ? node.GetRawText() : Number(node.GetDouble()),
         JsonValueKind.String => Quote(node.GetString()!),
         _ => node.GetRawText(),
     };

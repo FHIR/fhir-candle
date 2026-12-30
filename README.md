@@ -111,7 +111,7 @@ For arguments, build, and release-output details on all platforms, see
 - [Subscriptions reference implementation](docs/user/subscriptions-ri.md) — run the FHIR Subscriptions RI stack.
 - [Using OpenTelemetry](docs/user/opentelemetry.md) — export traces via `--otel-otlp-endpoint`.
 - [`$validate` operation](docs/user/operations/validate.md) — structural resource validation.
-- [Digital signatures](docs/user/digital-signatures.md) — test signing and verification for the January 2027 Connectathon track.
+- [Digital signatures](docs/user/digital-signatures.md) — test signing and verification, including native JAdES for JSON Bundles, for the January 2027 Connectathon track.
 
 # To-Do
 Note: items are unsorted within their priorities

@@ -17,7 +17,8 @@ instead.
 - [Subscriptions reference implementation](subscriptions-ri.md) — run the RI,
   configure subscription lifetimes and delivery limits, and set up Zulip.
 - [Digital signatures](digital-signatures.md) — sign, counter-sign, and verify
-  test Bundles and canonicals for the January 2027 Connectathon track.
+  test Bundles and canonicals for the January 2027 Connectathon track. Native
+  JAdES is available for JSON Bundles only.
 - [Using OpenTelemetry](opentelemetry.md) — export traces via
   `--otel-otlp-endpoint` / `OTEL_EXPORTER_OTLP_ENDPOINT`.
 

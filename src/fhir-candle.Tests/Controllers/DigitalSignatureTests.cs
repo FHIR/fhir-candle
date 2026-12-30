@@ -20,7 +20,7 @@ using Xunit.Abstractions;
 namespace fhir.candle.Tests.Controllers;
 
 /// <summary>Track scenarios over Candle's real HTTP serialization and operation dispatch.</summary>
-public sealed class DigitalSignatureTests(ITestOutputHelper output)
+public sealed partial class DigitalSignatureTests(ITestOutputHelper output)
 {
     private const string Json = "application/fhir+json";
     private const string Xml = "application/fhir+xml";
