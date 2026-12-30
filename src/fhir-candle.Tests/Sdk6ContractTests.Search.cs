@@ -134,28 +134,35 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible SearchFamilyCases variants.</summary>
+    public static IEnumerable<object[]> SearchFamilyCasesGrouped =>
+        GroupReplayCases(SearchFamilyCases);
+
     /// <summary>Positive, negative, and absent-value searches assert identities, modes, URLs, and complete content.</summary>
     [Theory]
-    [MemberData(nameof(SearchFamilyCases))]
+    [MemberData(nameof(SearchFamilyCasesGrouped))]
     public async Task SearchFamiliesReturnExpectedIds(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string family)
+        string[] variants)
     {
         Assert.NotEmpty(label);
         CompatibilityTenant tenant = Tenant(version, $"families-{VersionName(version)}");
         SearchGraph graph = LoadSearchGraph(tenant, format);
-        await using CompatibilityReplay replay = new(SearchScenario($"families-{family}", graph), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("families", graph), transport);
         await replay.RunAsync();
 
-        SearchProbe[] probes = SearchFamilyProbes(tenant, family);
-        Assert.NotEmpty(probes);
-        foreach (SearchProbe probe in probes)
+        await Assert.AllAsync(variants, async family =>
         {
-            await AssertSearchProbe(replay, graph, probe);
-        }
+            SearchProbe[] probes = SearchFamilyProbes(tenant, family);
+            Assert.NotEmpty(probes);
+            foreach (SearchProbe probe in probes)
+            {
+                await AssertSearchProbe(replay, graph, probe);
+            }
+        });
     }
 
     /// <summary>Composite components must match within one repeated root, including a later candidate root.</summary>
@@ -188,67 +195,81 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible SearchReferenceCases variants.</summary>
+    public static IEnumerable<object[]> SearchReferenceCasesGrouped =>
+        GroupReplayCases(SearchReferenceCases);
+
     /// <summary>Overlapping logical IDs must resolve to this tenant's resources and this tenant's ValueSet contents.</summary>
     [Theory]
-    [MemberData(nameof(SearchReferenceCases))]
+    [MemberData(nameof(SearchReferenceCasesGrouped))]
     public async Task ReferenceChainsAndIncludesStayTenantLocal(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         Assert.NotEmpty(label);
         SearchGraph oak = LoadSearchGraph(Tenant(version, $"search-oak-{VersionName(version)}"), format);
         SearchGraph elm = LoadSearchGraph(Tenant(version, $"search-elm-{VersionName(version)}"), format, sibling: true);
-        await using CompatibilityReplay replay = new(SearchScenario($"references-{kind}", oak, elm), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("references", oak, elm), transport);
         await replay.RunAsync();
 
-        // Revisit oak after elm has used the same expressions, logical IDs, and canonical ValueSet URL.
-        foreach ((SearchGraph graph, bool sibling, string pass) in new[]
+        await Assert.AllAsync(variants, async kind =>
         {
-            (oak, false, "oak-first"), (elm, true, "elm"), (oak, false, "oak-again"),
-        })
-        {
-            foreach (SearchProbe probe in SearchReferenceProbes(graph.Tenant, kind, sibling))
+            // Revisit oak after elm has used the same expressions, logical IDs, and canonical ValueSet URL.
+            foreach ((SearchGraph graph, bool sibling, string pass) in new[]
             {
-                await AssertSearchProbe(replay, graph, probe with { Id = pass + "-" + probe.Id });
+                (oak, false, "oak-first"), (elm, true, "elm"), (oak, false, "oak-again"),
+            })
+            {
+                foreach (SearchProbe probe in SearchReferenceProbes(graph.Tenant, kind, sibling))
+                {
+                    await AssertSearchProbe(replay, graph, probe with { Id = pass + "-" + probe.Id });
+                }
             }
-        }
+        });
     }
+
+    /// <summary>Share setup across compatible SearchSortCases variants.</summary>
+    public static IEnumerable<object[]> SearchSortCasesGrouped =>
+        GroupReplayCases(SearchSortCases, kind => kind == "_lastUpdated" ? "timestamps" : "ordinary");
 
     /// <summary>Membership is checked before order; insertion order and equal primary values cannot satisfy this oracle.</summary>
     [Theory]
-    [MemberData(nameof(SearchSortCases))]
+    [MemberData(nameof(SearchSortCasesGrouped))]
     public async Task SortReturnsExplicitIdentityOrder(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
+        string[] variants,
         bool descending)
     {
         Assert.NotEmpty(label);
         SearchGraph graph = LoadSearchGraph(Tenant(version, $"sort-{VersionName(version)}"), format);
-        await using CompatibilityReplay replay = new(SearchScenario($"sort-{kind}-{descending}", graph), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("sort", graph), transport);
         await replay.RunAsync();
 
-        if (kind == "_lastUpdated")
+        await Assert.AllAsync(variants, async kind =>
         {
-            DateTimeOffset previous = DateTimeOffset.MinValue;
-            // Expected order comes from these ordinary updates, not sorting the returned timestamps.
-            foreach (string identity in new[] { "Observation/twin", "Observation/late", "Observation/missing", "Observation/early" })
+            if (kind == "_lastUpdated")
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(25));
-                GeneratedResourceExpectation updated = await UpdateSearchResource(replay, graph, identity);
-                DateTimeOffset instant = replay.Bindings.Resources[updated.Name].Instant;
-                Assert.True(instant > previous, "The controlled update sequence must establish strictly increasing timestamps.");
-                previous = instant;
+                DateTimeOffset previous = DateTimeOffset.MinValue;
+                // Expected order comes from these ordinary updates, not sorting the returned timestamps.
+                foreach (string identity in new[] { "Observation/twin", "Observation/late", "Observation/missing", "Observation/early" })
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(25));
+                    GeneratedResourceExpectation updated = await UpdateSearchResource(replay, graph, identity);
+                    DateTimeOffset instant = replay.Bindings.Resources[updated.Name].Instant;
+                    Assert.True(instant > previous, "The controlled update sequence must establish strictly increasing timestamps.");
+                    previous = instant;
+                }
             }
-        }
 
-        SearchProbe probe = SearchSortProbe(kind, descending);
-        await AssertSearchProbe(replay, graph, probe, ordered: true);
+            SearchProbe probe = SearchSortProbe(kind, descending);
+            await AssertSearchProbe(replay, graph, probe, ordered: true);
+        });
     }
 
     /// <summary>Create/update/delete definitions through the ordinary interaction boundary and observe fresh dependent state.</summary>
@@ -278,47 +299,54 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible SearchReverseChainCases variants.</summary>
+    public static IEnumerable<object[]> SearchReverseChainCasesGrouped =>
+        GroupReplayCases(SearchReverseChainCases);
+
     /// <summary>Reverse chains are existential, while separate occurrences retain their own complete filter and remain ANDed.</summary>
     [Theory]
-    [MemberData(nameof(SearchReverseChainCases))]
+    [MemberData(nameof(SearchReverseChainCasesGrouped))]
     public async Task ReverseChainUsesExistentialMatchesAndDistinctFilters(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         Assert.NotEmpty(label);
         SearchGraph oak = ReverseChainControlGraph(Tenant(version, $"has-oak-{VersionName(version)}"), format, false);
         SearchGraph elm = ReverseChainControlGraph(Tenant(version, $"has-elm-{VersionName(version)}"), format, true);
-        await using CompatibilityReplay replay = new(SearchScenario($"reverse-chain-control-{kind}", oak, elm), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("reverse-chain-control", oak, elm), transport);
         await replay.RunAsync();
 
-        // All references here are relative: M1's baseline does not depend on the P4 comparison repair.
-        foreach ((SearchGraph graph, string target, string pass) in new[]
+        await Assert.AllAsync(variants, async kind =>
         {
-            (oak, "Patient/alpha", "oak-first"), (elm, "Patient/beta", "elm"), (oak, "Patient/alpha", "oak-again"),
-        })
-        {
-            const string has = "_has:Observation:subject:";
-            SearchProbe probe = kind switch
+            // All references here are relative: M1's baseline does not depend on the P4 comparison repair.
+            foreach ((SearchGraph graph, string target, string pass) in new[]
             {
-                "zero" => new(kind, $"Patient?{has}_id=not-present", []),
-                "one" => new(kind, $"Patient?{has}_id=early", [target]),
-                "one-target-many" => new(kind, $"Patient?{has}_id=early,twin", [target]),
-                "multiple-targets" => new(kind, $"Patient?{has}status=final", ["Patient/alpha", "Patient/beta"]),
-                "distinct-names" => new(kind, $"Patient?{has}status=final&{has}code=red", [target]),
-                "distinct-names-reversed" => new(kind, $"Patient?{has}code=red&{has}status=final", [target]),
-                "same-key" => new(kind, $"Patient?{has}_id=early&{has}_id=late", []),
-                "same-key-reversed" => new(kind, $"Patient?{has}_id=late&{has}_id=early", []),
-                "independent-related" => new(kind, $"Patient?{has}_id=early&{has}_id=twin", [target]),
-                "independent-related-reversed" => new(kind, $"Patient?{has}_id=twin&{has}_id=early", [target]),
-                "nested-filters" => new(kind, $"Patient?{has}subject.family=Alpha&{has}subject.family=Beta", []),
-                "nested-filters-reversed" => new(kind, $"Patient?{has}subject.family=Beta&{has}subject.family=Alpha", []),
-                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-            };
-            await AssertSearchProbe(replay, graph, probe with { Id = pass + "-" + probe.Id });
-        }
+                (oak, "Patient/alpha", "oak-first"), (elm, "Patient/beta", "elm"), (oak, "Patient/alpha", "oak-again"),
+            })
+            {
+                const string has = "_has:Observation:subject:";
+                SearchProbe probe = kind switch
+                {
+                    "zero" => new(kind, $"Patient?{has}_id=not-present", []),
+                    "one" => new(kind, $"Patient?{has}_id=early", [target]),
+                    "one-target-many" => new(kind, $"Patient?{has}_id=early,twin", [target]),
+                    "multiple-targets" => new(kind, $"Patient?{has}status=final", ["Patient/alpha", "Patient/beta"]),
+                    "distinct-names" => new(kind, $"Patient?{has}status=final&{has}code=red", [target]),
+                    "distinct-names-reversed" => new(kind, $"Patient?{has}code=red&{has}status=final", [target]),
+                    "same-key" => new(kind, $"Patient?{has}_id=early&{has}_id=late", []),
+                    "same-key-reversed" => new(kind, $"Patient?{has}_id=late&{has}_id=early", []),
+                    "independent-related" => new(kind, $"Patient?{has}_id=early&{has}_id=twin", [target]),
+                    "independent-related-reversed" => new(kind, $"Patient?{has}_id=twin&{has}_id=early", [target]),
+                    "nested-filters" => new(kind, $"Patient?{has}subject.family=Alpha&{has}subject.family=Beta", []),
+                    "nested-filters-reversed" => new(kind, $"Patient?{has}subject.family=Beta&{has}subject.family=Alpha", []),
+                    _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+                };
+                await AssertSearchProbe(replay, graph, probe with { Id = pass + "-" + probe.Id });
+            }
+        });
     }
 
     /// <summary>Reached reverse-chain keys, including empty results, each dispatch one inner search per request.</summary>
@@ -550,139 +578,155 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible SearchFormCases variants.</summary>
+    public static IEnumerable<object[]> SearchFormCasesGrouped =>
+        GroupReplayCases(SearchFormCases);
+
     /// <summary>Parsed form values retain occurrence boundaries and encoding, including a query appended after the body.</summary>
     [Theory]
-    [MemberData(nameof(SearchFormCases))]
+    [MemberData(nameof(SearchFormCasesGrouped))]
     public async Task PostSearchPreservesRepeatedParametersAndEncoding(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string route,
+        string[] variants,
         string kind)
     {
         Assert.NotEmpty(label);
         SearchGraph graph = FormSearchControlGraph(Tenant(version, $"form-{VersionName(version)}"), format);
-        await using CompatibilityReplay replay = new(SearchScenario($"form-control-{route}-{kind}", graph), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("form-control", graph), transport);
         await replay.RunAsync();
-        string path = route switch
-        {
-            "type" => "Observation",
-            "system" => string.Empty,
-            "compartment" => "Patient/alpha/*",
-            "compartment-type" => "Patient/alpha/Observation",
-            _ => throw new ArgumentOutOfRangeException(nameof(route)),
-        };
-        string[] both = ["Observation/early", "Observation/twin"];
-        const string tag = "https://example.test/forms|A&B+C%=Québec";
-        switch (kind)
-        {
-            case "repeated":
-                await Check("single", [("_id", "early")], [], ["Observation/early"], "_id=early");
-                await Check("comma-or", [("_id", "early,twin")], [], both, "_id=early%2Ctwin");
-                await Check("repeated-and", [("_id", "early"), ("_id", "twin")], [], [], "_id=early&_id=twin");
-                await Check("repeated-same", [("_id", "early"), ("_id", "early")], [],
-                    ["Observation/early"], "_id=early&_id=early");
-                break;
-            case "encoding":
-                await Check("value-delimiters-unicode", [("_tag", tag)], [], ["Observation/early"], "_tag=" + Uri.EscapeDataString(tag));
-                await Check("encoded-modifier", [("_tag:not", tag)], [], ["Observation/twin"], "_tag%3Anot=" + Uri.EscapeDataString(tag));
-                await Check("encoded-key-no-injection", [("ignored&_id", "early"), ("_id", "twin")], [],
-                    ["Observation/twin"], "_id=twin");
-                await Check("encoded-key-delimiters-unicode", [("ignored&+%=Québec", "unused"), ("_id", "early")], [],
-                    ["Observation/early"], "_id=early");
-                break;
-            case "merge":
-                await Check("body-before-query", [("_id", "early")], [("_id", "twin")], [], "_id=early&_id=twin");
-                await Check("body-before-query-reversed", [("_id", "twin")], [("_id", "early")], [], "_id=twin&_id=early");
-                await Check("body-or-query-and", [("_id", "early,twin")], [("_id", "twin")],
-                    ["Observation/twin"], "_id=early%2Ctwin&_id=twin");
-                await Check("encoded-body-with-query", [("_tag", tag)], [("_id", "early")],
-                    ["Observation/early"], "_tag=" + Uri.EscapeDataString(tag) + "&_id=early");
-                break;
-            case "empty":
-                await Check("empty-form", [], [], both, string.Empty);
-                await Check("empty-value", [("_id", string.Empty)], [], both, string.Empty);
-                await Check("empty-form-query-only", [], [("_id", "twin")], ["Observation/twin"], "_id=twin");
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(kind));
-        }
 
-        async Task Check(
-            string id,
-            (string Key, string Value)[] bodyPairs,
-            (string Key, string Value)[] queryPairs,
-            string[] matches,
-            string applied)
+        await Assert.AllAsync(variants, async route =>
         {
-            if (route == "system")
+            string path = route switch
             {
-                // Keep a truly empty form empty; system searches always declare their supported type.
-                if (bodyPairs.Length == 0)
-                {
-                    queryPairs = [("_type", "Observation"), .. queryPairs];
-                }
-                else
-                {
-                    bodyPairs = [("_type", "Observation"), .. bodyPairs];
-                }
-
-                applied = "_type=Observation" + (applied.Length == 0 ? string.Empty : "&" + applied);
+                "type" => "Observation",
+                "system" => string.Empty,
+                "compartment" => "Patient/alpha/*",
+                "compartment-type" => "Patient/alpha/Observation",
+                _ => throw new ArgumentOutOfRangeException(nameof(route)),
+            };
+            string[] both = ["Observation/early", "Observation/twin"];
+            const string tag = "https://example.test/forms|A&B+C%=Québec";
+            switch (kind)
+            {
+                case "repeated":
+                    await Check("single", [("_id", "early")], [], ["Observation/early"], "_id=early");
+                    await Check("comma-or", [("_id", "early,twin")], [], both, "_id=early%2Ctwin");
+                    await Check("repeated-and", [("_id", "early"), ("_id", "twin")], [], [], "_id=early&_id=twin");
+                    await Check("repeated-same", [("_id", "early"), ("_id", "early")], [],
+                        ["Observation/early"], "_id=early&_id=early");
+                    break;
+                case "encoding":
+                    await Check("value-delimiters-unicode", [("_tag", tag)], [], ["Observation/early"], "_tag=" + Uri.EscapeDataString(tag));
+                    await Check("encoded-modifier", [("_tag:not", tag)], [], ["Observation/twin"], "_tag%3Anot=" + Uri.EscapeDataString(tag));
+                    await Check("encoded-key-no-injection", [("ignored&_id", "early"), ("_id", "twin")], [],
+                        ["Observation/twin"], "_id=twin");
+                    await Check("encoded-key-delimiters-unicode", [("ignored&+%=Québec", "unused"), ("_id", "early")], [],
+                        ["Observation/early"], "_id=early");
+                    break;
+                case "merge":
+                    await Check("body-before-query", [("_id", "early")], [("_id", "twin")], [], "_id=early&_id=twin");
+                    await Check("body-before-query-reversed", [("_id", "twin")], [("_id", "early")], [], "_id=twin&_id=early");
+                    await Check("body-or-query-and", [("_id", "early,twin")], [("_id", "twin")],
+                        ["Observation/twin"], "_id=early%2Ctwin&_id=twin");
+                    await Check("encoded-body-with-query", [("_tag", tag)], [("_id", "early")],
+                        ["Observation/early"], "_tag=" + Uri.EscapeDataString(tag) + "&_id=early");
+                    break;
+                case "empty":
+                    await Check("empty-form", [], [], both, string.Empty);
+                    await Check("empty-value", [("_id", string.Empty)], [], both, string.Empty);
+                    await Check("empty-form-query-only", [], [("_id", "twin")], ["Observation/twin"], "_id=twin");
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind));
             }
-            string appliedPath = path + (applied.Length == 0 ? string.Empty : "?" + applied);
-            SearchProbe probe = new($"{route}-{kind}-{id}", path, matches) { AppliedPath = appliedPath };
-            string combined = await EncodeSearchPairs([.. bodyPairs, .. queryPairs]);
-            await AssertSearchRequest(replay, graph, probe, new CompatibilityRequest(graph.Tenant.Name, "GET",
-                path + (combined.Length == 0 ? string.Empty : "?" + combined)) { Format = format }, encodedSelfLink: true);
 
-            string postPath = path.Length == 0 ? "_search"
-                : (path.EndsWith("/*", StringComparison.Ordinal) ? path[..^2] : path) + "/_search";
-            string body = await EncodeSearchPairs(bodyPairs);
-            string query = await EncodeSearchPairs(queryPairs);
-            if (transport == CompatibilityTransport.Direct && bodyPairs.Length != 0)
+            async Task Check(
+                string id,
+                (string Key, string Value)[] bodyPairs,
+                (string Key, string Value)[] queryPairs,
+                string[] matches,
+                string applied)
             {
-                // Direct search consumes the complete SourceContent; URL/body merging is controller-only.
-                body = combined;
-                query = string.Empty;
+                if (route == "system")
+                {
+                    // Keep a truly empty form empty; system searches always declare their supported type.
+                    if (bodyPairs.Length == 0)
+                    {
+                        queryPairs = [("_type", "Observation"), .. queryPairs];
+                    }
+                    else
+                    {
+                        bodyPairs = [("_type", "Observation"), .. bodyPairs];
+                    }
+
+                    applied = "_type=Observation" + (applied.Length == 0 ? string.Empty : "&" + applied);
+                }
+                string appliedPath = path + (applied.Length == 0 ? string.Empty : "?" + applied);
+                SearchProbe probe = new($"{route}-{kind}-{id}", path, matches) { AppliedPath = appliedPath };
+                string combined = await EncodeSearchPairs([.. bodyPairs, .. queryPairs]);
+                await AssertSearchRequest(replay, graph, probe, new CompatibilityRequest(graph.Tenant.Name, "GET",
+                    path + (combined.Length == 0 ? string.Empty : "?" + combined)) { Format = format }, encodedSelfLink: true);
+
+                string postPath = path.Length == 0 ? "_search"
+                    : (path.EndsWith("/*", StringComparison.Ordinal) ? path[..^2] : path) + "/_search";
+                string body = await EncodeSearchPairs(bodyPairs);
+                string query = await EncodeSearchPairs(queryPairs);
+                if (transport == CompatibilityTransport.Direct && bodyPairs.Length != 0)
+                {
+                    // Direct search consumes the complete SourceContent; URL/body merging is controller-only.
+                    body = combined;
+                    query = string.Empty;
+                }
+                await AssertSearchRequest(replay, graph, probe, new CompatibilityRequest(graph.Tenant.Name, "POST",
+                    postPath + (query.Length == 0 ? string.Empty : "?" + query))
+                {
+                    Format = format, SourceMediaType = "application/x-www-form-urlencoded", Content = body,
+                }, encodedSelfLink: true);
             }
-            await AssertSearchRequest(replay, graph, probe, new CompatibilityRequest(graph.Tenant.Name, "POST",
-                postPath + (query.Length == 0 ? string.Empty : "?" + query))
-            {
-                Format = format, SourceMediaType = "application/x-www-form-urlencoded", Content = body,
-            }, encodedSelfLink: true);
-        }
+        });
     }
+
+    /// <summary>Share setup across compatible SearchPresenceCases variants.</summary>
+    public static IEnumerable<object[]> SearchPresenceCasesGrouped =>
+        GroupReplayCases(SearchPresenceCases);
 
     /// <summary>Complex nodes, false/zero scalars, and a populated member are present; extension-only primitives are absent.</summary>
     [Theory]
-    [MemberData(nameof(SearchPresenceCases))]
+    [MemberData(nameof(SearchPresenceCasesGrouped))]
     public async Task MissingSearchDistinguishesComplexValuesAndPrimitiveExtensions(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         Assert.NotEmpty(label);
         SearchGraph graph = PresenceSearchControlGraph(Tenant(version, $"presence-{VersionName(version)}"), format);
-        await using CompatibilityReplay replay = new(SearchScenario($"presence-control-{kind}", graph), transport);
+        await using CompatibilityReplay replay = new(SearchScenario("presence-control", graph), transport);
         await replay.RunAsync();
-        string[] absentPatients = ["Patient/empty", "Patient/extensions", "Patient/mixed"];
-        (string path, string[] present, string[] absent) = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "human-name" => ("Patient?_id=populated,mixed,empty&name", new[] { "Patient/populated", "Patient/mixed" }, new[] { "Patient/empty" }),
-            "quantity" => ("Observation?value-quantity", new[] { "Observation/populated" }, new[] { "Observation/empty" }),
-            "reference" => ("Observation?subject", new[] { "Observation/populated" }, new[] { "Observation/empty" }),
-            "primitive-extension" => ("Patient?birthdate", new[] { "Patient/populated" }, absentPatients),
-            "primitive-false" => ("Patient?active", new[] { "Patient/populated" }, absentPatients),
-            "primitive-zero" => ("Patient?multiplebirth", new[] { "Patient/populated" }, absentPatients),
-            "multi-value" => ("Patient?compat-given", new[] { "Patient/populated", "Patient/mixed" },
-                new[] { "Patient/empty", "Patient/extensions" }),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        await AssertSearchProbe(replay, graph, new(kind + "-missing", path + ":missing=true", absent));
-        await AssertSearchProbe(replay, graph, new(kind + "-present", path + ":missing=false", present));
+            string[] absentPatients = ["Patient/empty", "Patient/extensions", "Patient/mixed"];
+            (string path, string[] present, string[] absent) = kind switch
+            {
+                "human-name" => ("Patient?_id=populated,mixed,empty&name", new[] { "Patient/populated", "Patient/mixed" }, new[] { "Patient/empty" }),
+                "quantity" => ("Observation?value-quantity", new[] { "Observation/populated" }, new[] { "Observation/empty" }),
+                "reference" => ("Observation?subject", new[] { "Observation/populated" }, new[] { "Observation/empty" }),
+                "primitive-extension" => ("Patient?birthdate", new[] { "Patient/populated" }, absentPatients),
+                "primitive-false" => ("Patient?active", new[] { "Patient/populated" }, absentPatients),
+                "primitive-zero" => ("Patient?multiplebirth", new[] { "Patient/populated" }, absentPatients),
+                "multi-value" => ("Patient?compat-given", new[] { "Patient/populated", "Patient/mixed" },
+                    new[] { "Patient/empty", "Patient/extensions" }),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            await AssertSearchProbe(replay, graph, new(kind + "-missing", path + ":missing=true", absent));
+            await AssertSearchProbe(replay, graph, new(kind + "-present", path + ":missing=false", present));
+        });
     }
 
     /// <summary>Both inclusion loops preserve identities, modes, deduplication, totals, full content, and the supplied root.</summary>

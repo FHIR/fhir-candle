@@ -463,15 +463,19 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible OperationRouteCases variants.</summary>
+    public static IEnumerable<object[]> OperationRouteCasesGrouped =>
+        GroupReplayCases(OperationRouteCases);
+
     /// <summary>HTTP routes and PerformInteraction retain their own supported/unsupported boundaries.</summary>
     [Theory]
-    [MemberData(nameof(OperationRouteCases))]
+    [MemberData(nameof(OperationRouteCasesGrouped))]
     public async Task OperationRoutesPreserveSupportedBoundaries(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         CompatibilityTenant tenant = Tenant(version, $"routes-{VersionName(version)}");
         CompatibilityScenario scenario = new(label, DiscoveryEvidence, [tenant], [MetadataStep(tenant, format)]);
@@ -480,84 +484,92 @@ public partial class Sdk6ContractTests
         string patient = PatientContent(format, "route-focus", "en");
         await replay.StepAsync(new("route-focus", new(tenant.Name, "PUT", "Patient/route-focus") { Format = format, Content = patient },
             ResourceResponse("route-focus", patient, new("route-focus-v1", "Patient", "1", "route-focus"), HttpStatusCode.Created)));
-        (string method, string path, HttpStatusCode status, string code) = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "convert-system" => ("POST", "$convert", HttpStatusCode.OK, string.Empty),
-            "convert-type" => ("POST", "Patient/$convert", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "convert-instance" => ("POST", "Patient/route-focus/$convert", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "status-system" => ("GET", "$status", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "status-type-get" => ("GET", "Subscription/$status", HttpStatusCode.OK, string.Empty),
-            "status-type-post" => ("POST", "Subscription/$status", HttpStatusCode.OK, string.Empty),
-            "status-wrong-type" => ("GET", "Patient/$status", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "events-system" => ("GET", "$events", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "events-type" => ("GET", "Subscription/$events", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "events-missing-instance" => ("GET", "Subscription/missing/$events", HttpStatusCode.NotFound, "not-found"),
-            "hook-system-invalid" => ("POST", "$subscription-hook", HttpStatusCode.UnprocessableEntity, "exception"),
-            "hook-type" => ("POST", "Patient/$subscription-hook", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "hook-instance" => ("POST", "Patient/route-focus/$subscription-hook", HttpStatusCode.UnprocessableEntity, "not-supported"),
-            "unknown" => ("POST", "$not-an-operation", HttpStatusCode.NotFound, "not-found"),
-            "validate-missing-instance" => ("POST", "Patient/missing/$validate", HttpStatusCode.NotFound, "not-found"),
-            "validate-get-not-allowed" => ("GET", "Patient/route-focus/$validate", HttpStatusCode.MethodNotAllowed, string.Empty),
-            "unsupported-verb" => ("PATCH", "Patient/route-focus/$validate",
-                transport == CompatibilityTransport.Http ? HttpStatusCode.MethodNotAllowed : HttpStatusCode.NotImplemented, "not-supported"),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, method, path)
-        {
-            Format = format,
-            Content = kind == "convert-system" ? patient : null,
-        });
-        Assert.True(response.Status == status, $"{label}: {method} {path}, expected {status}, actual {response.Status}; {OperationOutcomeBody(response)}");
-        if (kind == "validate-get-not-allowed")
-        {
-            AssertValidateGetRejection(replay, tenant, format, kind, response);
-            await replay.StepAsync(BoundRead("route-focus-survives-get", tenant, format, patient,
-                new("route-focus-v1", "Patient", "1", "route-focus")));
-            return;
-        }
-        if (kind == "unsupported-verb")
-        {
-            if (transport == CompatibilityTransport.Http)
+            (string method, string path, HttpStatusCode status, string code) = kind switch
             {
-                Assert.Empty(response.HttpBody!);
-                Assert.Contains("GET", string.Join(",", response.HttpHeaders["Allow"]), StringComparison.Ordinal);
-                Assert.Contains("POST", string.Join(",", response.HttpHeaders["Allow"]), StringComparison.Ordinal);
+                "convert-system" => ("POST", "$convert", HttpStatusCode.OK, string.Empty),
+                "convert-type" => ("POST", "Patient/$convert", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "convert-instance" => ("POST", "Patient/route-focus/$convert", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "status-system" => ("GET", "$status", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "status-type-get" => ("GET", "Subscription/$status", HttpStatusCode.OK, string.Empty),
+                "status-type-post" => ("POST", "Subscription/$status", HttpStatusCode.OK, string.Empty),
+                "status-wrong-type" => ("GET", "Patient/$status", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "events-system" => ("GET", "$events", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "events-type" => ("GET", "Subscription/$events", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "events-missing-instance" => ("GET", "Subscription/missing/$events", HttpStatusCode.NotFound, "not-found"),
+                "hook-system-invalid" => ("POST", "$subscription-hook", HttpStatusCode.UnprocessableEntity, "exception"),
+                "hook-type" => ("POST", "Patient/$subscription-hook", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "hook-instance" => ("POST", "Patient/route-focus/$subscription-hook", HttpStatusCode.UnprocessableEntity, "not-supported"),
+                "unknown" => ("POST", "$not-an-operation", HttpStatusCode.NotFound, "not-found"),
+                "validate-missing-instance" => ("POST", "Patient/missing/$validate", HttpStatusCode.NotFound, "not-found"),
+                "validate-get-not-allowed" => ("GET", "Patient/route-focus/$validate", HttpStatusCode.MethodNotAllowed, string.Empty),
+                "unsupported-verb" => ("PATCH", "Patient/route-focus/$validate",
+                    transport == CompatibilityTransport.Http ? HttpStatusCode.MethodNotAllowed : HttpStatusCode.NotImplemented, "not-supported"),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, method, path)
+            {
+                Format = format,
+                Content = kind == "convert-system" ? patient : null,
+            });
+            Assert.True(response.Status == status, $"{label}: {method} {path}, expected {status}, actual {response.Status}; {OperationOutcomeBody(response)}");
+            if (kind == "validate-get-not-allowed")
+            {
+                AssertValidateGetRejection(replay, tenant, format, kind, response);
+                await replay.StepAsync(BoundRead("route-focus-survives-get", tenant, format, patient,
+                    new("route-focus-v1", "Patient", "1", "route-focus")));
+                return;
+            }
+            if (kind == "unsupported-verb")
+            {
+                if (transport == CompatibilityTransport.Http)
+                {
+                    Assert.Empty(response.HttpBody!);
+                    Assert.Contains("GET", string.Join(",", response.HttpHeaders["Allow"]), StringComparison.Ordinal);
+                    Assert.Contains("POST", string.Join(",", response.HttpHeaders["Allow"]), StringComparison.Ordinal);
+                }
+                else
+                {
+                    // Unsupported generic dispatch does not run the operation serialization wrapper.
+                    Assert.False(response.Direct!.Success);
+                    Assert.Empty(response.Direct.SerializedResource);
+                }
+                return;
+            }
+            if (status != HttpStatusCode.OK)
+            {
+                AssertOperationOutcome(replay, tenant, format, kind, response, status, false, false, [new("error", code)]);
+            }
+            else if (kind == "convert-system")
+            {
+                AssertExchangeContainer(replay, tenant, format, kind, response, "Patient", "route-focus",
+                    new(kind + "-outcome", [new("success", "success", "Successful conversion")]));
+                WireContractAssertions.Content(patient, ExchangeResource(response), format);
             }
             else
             {
-                // Unsupported generic dispatch does not run the operation serialization wrapper.
-                Assert.False(response.Direct!.Success);
-                Assert.Empty(response.Direct.SerializedResource);
+                AssertExchangeContainer(replay, tenant, format, kind, response, "Bundle", string.Empty);
+                Assert.Equal("searchset", ExchangePrimitive(ExchangeResource(response), format, "type"));
+                Assert.False(ExchangeHasMember(ExchangeResource(response), format, "entry"));
             }
-            return;
-        }
-        if (status != HttpStatusCode.OK)
-        {
-            AssertOperationOutcome(replay, tenant, format, kind, response, status, false, false, [new("error", code)]);
-        }
-        else if (kind == "convert-system")
-        {
-            AssertExchangeContainer(replay, tenant, format, kind, response, "Patient", "route-focus",
-                new(kind + "-outcome", [new("success", "success", "Successful conversion")]));
-            WireContractAssertions.Content(patient, ExchangeResource(response), format);
-        }
-        else
-        {
-            AssertExchangeContainer(replay, tenant, format, kind, response, "Bundle", string.Empty);
-            Assert.Equal("searchset", ExchangePrimitive(ExchangeResource(response), format, "type"));
-            Assert.False(ExchangeHasMember(ExchangeResource(response), format, "entry"));
-        }
+        });
     }
+
+    /// <summary>Share setup across compatible ValidateGetCases variants.</summary>
+    public static IEnumerable<object[]> ValidateGetCasesGrouped =>
+        GroupReplayCases(ValidateGetCases);
 
     /// <summary>The validate-only method guard precedes both parsing branches and leaves stored content untouched.</summary>
     [Theory]
-    [MemberData(nameof(ValidateGetCases))]
+    [MemberData(nameof(ValidateGetCasesGrouped))]
     public async Task ValidateRejectsGetAtEveryOperationLevel(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
+        string[] variants,
         string level)
     {
         CompatibilityTenant tenant = Tenant(version, $"validate-get-{VersionName(version)}");
@@ -568,66 +580,77 @@ public partial class Sdk6ContractTests
         GeneratedResourceExpectation binding = new("get-focus-v1", "Patient", "1", "focus");
         await replay.StepAsync(new("get-focus", new(tenant.Name, "PUT", "Patient/focus") { Format = format, Content = focus },
             ResourceResponse("get-focus", focus, binding, HttpStatusCode.Created)));
-        string path = ValidateOperationPath(level);
-        CompatibilityResponse response;
-        if (kind == "non-fhir-object")
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            Assert.Equal(CompatibilityTransport.Direct, transport);
-            IFhirStore store = replay.GetOwnedStore(tenant.Name);
-            FhirRequestContext context = new()
+            string path = ValidateOperationPath(level);
+            CompatibilityResponse response;
+            if (kind == "non-fhir-object")
             {
-                TenantName = tenant.Name,
-                Store = store,
-                HttpMethod = "GET",
-                Url = tenant.BaseUrl + "/" + path,
-                Authorization = null,
-                Interaction = OperationInteraction(level),
-                ResourceType = level == "system" ? string.Empty : "Patient",
-                Id = level == "instance" ? "focus" : string.Empty,
-                OperationName = "$validate",
-                SourceObject = new object(),
-                SourceFormat = WireContractAssertions.MediaType(format),
-                DestinationFormat = WireContractAssertions.MediaType(format),
-            };
-            bool success = InvokeOperationWrapper(store, level, context, out FhirResponseContext direct);
-            Assert.False(success);
-            Assert.Null(direct.Resource);
-            Assert.Null(direct.NonFhirData);
-            Assert.NotNull(direct.Outcome);
-            response = DirectOperationResponse(success, direct);
-        }
-        else
-        {
-            string? content = kind switch
+                Assert.Equal(CompatibilityTransport.Direct, transport);
+                IFhirStore store = replay.GetOwnedStore(tenant.Name);
+                FhirRequestContext context = new()
+                {
+                    TenantName = tenant.Name,
+                    Store = store,
+                    HttpMethod = "GET",
+                    Url = tenant.BaseUrl + "/" + path,
+                    Authorization = null,
+                    Interaction = OperationInteraction(level),
+                    ResourceType = level == "system" ? string.Empty : "Patient",
+                    Id = level == "instance" ? "focus" : string.Empty,
+                    OperationName = "$validate",
+                    SourceObject = new object(),
+                    SourceFormat = WireContractAssertions.MediaType(format),
+                    DestinationFormat = WireContractAssertions.MediaType(format),
+                };
+                bool success = InvokeOperationWrapper(store, level, context, out FhirResponseContext direct);
+                Assert.False(success);
+                Assert.Null(direct.Resource);
+                Assert.Null(direct.NonFhirData);
+                Assert.NotNull(direct.Outcome);
+                response = DirectOperationResponse(success, direct);
+            }
+            else
             {
-                "no-body" => null,
-                "raw-body" => ValidationContent(version, format, "valid"),
-                "malformed-body" => ValidationContent(version, format, "malformed"),
-                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-            };
-            response = await replay.SendAsync(new(tenant.Name, "GET", path) { Format = format, Content = content });
-        }
-        AssertValidateGetRejection(replay, tenant, format, "get-rejected", response);
-        await replay.StepAsync(BoundRead("focus-survives-rejected-get", tenant, format, focus, binding));
-        Assert.False(replay.GetOwnedStore(tenant.Name)["Patient"].ContainsKey("validation-candidate"));
+                string? content = kind switch
+                {
+                    "no-body" => null,
+                    "raw-body" => ValidationContent(version, format, "valid"),
+                    "malformed-body" => ValidationContent(version, format, "malformed"),
+                    _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+                };
+                response = await replay.SendAsync(new(tenant.Name, "GET", path) { Format = format, Content = content });
+            }
+            AssertValidateGetRejection(replay, tenant, format, kind + "-get-rejected", response);
+            await replay.StepAsync(BoundRead(kind + "-focus-survives-rejected-get", tenant, format, focus, binding));
+            Assert.False(replay.GetOwnedStore(tenant.Name)["Patient"].ContainsKey("validation-candidate"));
+        });
     }
 
-    /// <summary>Not-found and authorization guards keep their existing order and their real boundary representations.</summary>
+    private static string GuardSetup(string kind) =>
+        kind.StartsWith("missing-tenant-", StringComparison.Ordinal) ? "missing-tenant" :
+        kind.StartsWith("unauthorized-", StringComparison.Ordinal) ? "unauthorized" : "store";
+
+    /// <summary>Keep the HTTP tenant and authorization configurations separate.</summary>
+    public static IEnumerable<object[]> ValidateMethodGuardCasesGrouped =>
+        GroupReplayCases(ValidateMethodGuardCases, GuardSetup);
+
     [Theory]
-    [MemberData(nameof(ValidateMethodGuardCases))]
+    [MemberData(nameof(ValidateMethodGuardCasesGrouped))]
     public async Task ValidateMethodRejectionPreservesEarlierGuards(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         Assert.NotEmpty(label);
         CompatibilityTenant tenant = Tenant(version, $"validate-guards-{VersionName(version)}");
-        if (kind.StartsWith("missing-tenant-", StringComparison.Ordinal) || kind.StartsWith("unauthorized-", StringComparison.Ordinal))
+        if (GuardSetup(variants[0]) != "store")
         {
             Assert.Equal(CompatibilityTransport.Http, transport);
-            await AssertValidateHttpEarlierGuard(tenant, format, kind);
+            await AssertValidateHttpEarlierGuard(tenant, format, variants);
             return;
         }
 
@@ -638,129 +661,137 @@ public partial class Sdk6ContractTests
         GeneratedResourceExpectation binding = new("guard-focus-v1", "Patient", "1", "focus");
         await replay.StepAsync(new("guard-focus", new(tenant.Name, "PUT", "Patient/focus") { Format = format, Content = focus },
             ResourceResponse("guard-focus", focus, binding, HttpStatusCode.Created)));
-        (string method, string path, bool unsupportedType) = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "missing-instance" or "missing-instance-with-body" => ("GET", "Patient/missing/$validate", false),
-            "missing-instance-post-body" => ("POST", "Patient/missing/$validate", false),
-            "parameters-type" => ("GET", "Parameters/$validate", false),
-            "parameters-instance" => ("GET", "Parameters/focus/$validate", true),
-            "unknown-type" => ("GET", "NotAResource/$validate", true),
-            "unknown-type-instance" => ("GET", "NotAResource/focus/$validate", true),
-            "unknown-operation-system" => ("GET", "$not-an-operation", false),
-            "unknown-operation-type" => ("GET", "Patient/$not-an-operation", false),
-            "unknown-operation-instance" => ("GET", "Patient/focus/$not-an-operation", false),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        string? content = kind is "missing-instance-with-body" or "missing-instance-post-body"
-            ? ValidationContent(version, format, "valid")
-            : kind.StartsWith("unknown-operation-", StringComparison.Ordinal)
-                ? ValidationContent(version, format, "malformed")
-                : null;
-        CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, method, path) { Format = format, Content = content });
-        if (kind == "parameters-type")
-        {
-            // $validate is defined for every resource type, so type-level dispatch on a type without a REST store
-            // (Parameters) reaches the POST-only method guard instead of the unsupported-type 404.
-            if (transport == CompatibilityTransport.Http)
+            (string method, string path, bool unsupportedType) = kind switch
             {
-                AssertValidateGetRejection(replay, tenant, format, kind, response);
+                "missing-instance" or "missing-instance-with-body" => ("GET", "Patient/missing/$validate", false),
+                "missing-instance-post-body" => ("POST", "Patient/missing/$validate", false),
+                "parameters-type" => ("GET", "Parameters/$validate", false),
+                "parameters-instance" => ("GET", "Parameters/focus/$validate", true),
+                "unknown-type" => ("GET", "NotAResource/$validate", true),
+                "unknown-type-instance" => ("GET", "NotAResource/focus/$validate", true),
+                "unknown-operation-system" => ("GET", "$not-an-operation", false),
+                "unknown-operation-type" => ("GET", "Patient/$not-an-operation", false),
+                "unknown-operation-instance" => ("GET", "Patient/focus/$not-an-operation", false),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            string? content = kind is "missing-instance-with-body" or "missing-instance-post-body"
+                ? ValidationContent(version, format, "valid")
+                : kind.StartsWith("unknown-operation-", StringComparison.Ordinal)
+                    ? ValidationContent(version, format, "malformed")
+                    : null;
+            CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, method, path) { Format = format, Content = content });
+            if (kind == "parameters-type")
+            {
+                // $validate is defined for every resource type, so type-level dispatch on a type without a REST store
+                // (Parameters) reaches the POST-only method guard instead of the unsupported-type 404.
+                if (transport == CompatibilityTransport.Http)
+                {
+                    AssertValidateGetRejection(replay, tenant, format, kind, response);
+                }
+                else
+                {
+                    // Generic direct dispatch only routes URLs whose type has a store; it is unchanged (501).
+                    WireContractAssertions.Status(HttpStatusCode.NotImplemented, response.Status);
+                    Assert.False(response.Direct!.Success);
+                    IFhirStore store = replay.GetOwnedStore(tenant.Name);
+                    FhirRequestContext context = new()
+                    {
+                        TenantName = tenant.Name,
+                        Store = store,
+                        HttpMethod = "GET",
+                        Url = tenant.BaseUrl + "/" + path,
+                        Authorization = null,
+                        Interaction = OperationInteraction("type"),
+                        ResourceType = "Parameters",
+                        OperationName = "$validate",
+                        SourceObject = new object(),
+                        SourceFormat = WireContractAssertions.MediaType(format),
+                        DestinationFormat = WireContractAssertions.MediaType(format),
+                    };
+                    bool success = InvokeOperationWrapper(store, "type", context, out FhirResponseContext direct);
+                    Assert.Null(direct.Resource);
+                    AssertValidateGetRejection(replay, tenant, format, "parameters-type-wrapper", DirectOperationResponse(success, direct));
+                }
+                await replay.StepAsync(BoundRead("focus-survives-parameters-type", tenant, format, focus, binding));
+                return;
+            }
+            if (unsupportedType)
+            {
+                string[] parts = path.Split('/');
+                string resourceType = parts[0];
+                string level = parts.Length == 3 ? "instance" : "type";
+                if (transport == CompatibilityTransport.Http)
+                {
+                    WireContractAssertions.Status(HttpStatusCode.NotFound, response.Status);
+                    Assert.Equal("text/plain", response.MediaType);
+                    string handler = level == "instance" ? "GetInstanceOperation" : "GetTypeOperation";
+                    Assert.Equal($"{handler} <<< tenant {tenant.Name} does not support resource {resourceType}!", response.HttpBody);
+                }
+                else
+                {
+                    // An unsupported wire type is not a generic-dispatch route. The explicit wrappers still own a 404 guard.
+                    WireContractAssertions.Status(HttpStatusCode.NotImplemented, response.Status);
+                    Assert.False(response.Direct!.Success);
+                    Assert.Empty(response.Direct.SerializedResource);
+                    Assert.Empty(response.Direct.SerializedOutcome);
+                    Assert.Empty(response.Direct.ResourceType);
+                    Assert.Empty(response.Direct.Id);
+                    Assert.Empty(response.Direct.ETag);
+                    Assert.Empty(response.Direct.LastModified);
+                    Assert.Empty(response.Direct.Location);
+                    IFhirStore store = replay.GetOwnedStore(tenant.Name);
+                    FhirRequestContext context = new()
+                    {
+                        TenantName = tenant.Name,
+                        Store = store,
+                        HttpMethod = "GET",
+                        Url = tenant.BaseUrl + "/" + path,
+                        Authorization = null,
+                        Interaction = OperationInteraction(level),
+                        ResourceType = resourceType,
+                        Id = level == "instance" ? "focus" : string.Empty,
+                        OperationName = "$validate",
+                        SourceObject = new object(),
+                        SourceFormat = WireContractAssertions.MediaType(format),
+                        DestinationFormat = WireContractAssertions.MediaType(format),
+                    };
+                    bool success = InvokeOperationWrapper(store, level, context, out FhirResponseContext direct);
+                    Assert.Null(direct.Resource);
+                    Assert.NotNull(direct.Outcome);
+                    AssertOperationOutcome(replay, tenant, format, kind + "-wrapper", DirectOperationResponse(success, direct),
+                        HttpStatusCode.NotFound, false, false,
+                        [new("error", "not-supported", $"Resource type {resourceType} does not exist on this server.")]);
+                }
             }
             else
             {
-                // Generic direct dispatch only routes URLs whose type has a store; it is unchanged (501).
-                WireContractAssertions.Status(HttpStatusCode.NotImplemented, response.Status);
-                Assert.False(response.Direct!.Success);
-                IFhirStore store = replay.GetOwnedStore(tenant.Name);
-                FhirRequestContext context = new()
-                {
-                    TenantName = tenant.Name,
-                    Store = store,
-                    HttpMethod = "GET",
-                    Url = tenant.BaseUrl + "/" + path,
-                    Authorization = null,
-                    Interaction = OperationInteraction("type"),
-                    ResourceType = "Parameters",
-                    OperationName = "$validate",
-                    SourceObject = new object(),
-                    SourceFormat = WireContractAssertions.MediaType(format),
-                    DestinationFormat = WireContractAssertions.MediaType(format),
-                };
-                bool success = InvokeOperationWrapper(store, "type", context, out FhirResponseContext direct);
-                Assert.Null(direct.Resource);
-                AssertValidateGetRejection(replay, tenant, format, "parameters-type-wrapper", DirectOperationResponse(success, direct));
+                string diagnostic = kind.StartsWith("unknown-operation-", StringComparison.Ordinal)
+                    ? "Operation $not-an-operation does not have an executable implementation on this server."
+                    : "Instance Patient/missing does not exist on this server.";
+                AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.NotFound, false, false,
+                    [new("error", "not-found", diagnostic)]);
             }
-            await replay.StepAsync(BoundRead("focus-survives-parameters-type", tenant, format, focus, binding));
-            return;
-        }
-        if (unsupportedType)
-        {
-            string[] parts = path.Split('/');
-            string resourceType = parts[0];
-            string level = parts.Length == 3 ? "instance" : "type";
-            if (transport == CompatibilityTransport.Http)
-            {
-                WireContractAssertions.Status(HttpStatusCode.NotFound, response.Status);
-                Assert.Equal("text/plain", response.MediaType);
-                string handler = level == "instance" ? "GetInstanceOperation" : "GetTypeOperation";
-                Assert.Equal($"{handler} <<< tenant {tenant.Name} does not support resource {resourceType}!", response.HttpBody);
-            }
-            else
-            {
-                // An unsupported wire type is not a generic-dispatch route. The explicit wrappers still own a 404 guard.
-                WireContractAssertions.Status(HttpStatusCode.NotImplemented, response.Status);
-                Assert.False(response.Direct!.Success);
-                Assert.Empty(response.Direct.SerializedResource);
-                Assert.Empty(response.Direct.SerializedOutcome);
-                Assert.Empty(response.Direct.ResourceType);
-                Assert.Empty(response.Direct.Id);
-                Assert.Empty(response.Direct.ETag);
-                Assert.Empty(response.Direct.LastModified);
-                Assert.Empty(response.Direct.Location);
-                IFhirStore store = replay.GetOwnedStore(tenant.Name);
-                FhirRequestContext context = new()
-                {
-                    TenantName = tenant.Name,
-                    Store = store,
-                    HttpMethod = "GET",
-                    Url = tenant.BaseUrl + "/" + path,
-                    Authorization = null,
-                    Interaction = OperationInteraction(level),
-                    ResourceType = resourceType,
-                    Id = level == "instance" ? "focus" : string.Empty,
-                    OperationName = "$validate",
-                    SourceObject = new object(),
-                    SourceFormat = WireContractAssertions.MediaType(format),
-                    DestinationFormat = WireContractAssertions.MediaType(format),
-                };
-                bool success = InvokeOperationWrapper(store, level, context, out FhirResponseContext direct);
-                Assert.Null(direct.Resource);
-                Assert.NotNull(direct.Outcome);
-                AssertOperationOutcome(replay, tenant, format, "unsupported-type-wrapper", DirectOperationResponse(success, direct),
-                    HttpStatusCode.NotFound, false, false,
-                    [new("error", "not-supported", $"Resource type {resourceType} does not exist on this server.")]);
-            }
-        }
-        else
-        {
-            string diagnostic = kind.StartsWith("unknown-operation-", StringComparison.Ordinal)
-                ? "Operation $not-an-operation does not have an executable implementation on this server."
-                : "Instance Patient/missing does not exist on this server.";
-            AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.NotFound, false, false,
-                [new("error", "not-found", diagnostic)]);
-        }
-        Assert.False(response.HttpHeaders.ContainsKey("Allow"));
-        await replay.StepAsync(BoundRead("focus-survives-earlier-guard", tenant, format, focus, binding));
+            Assert.False(response.HttpHeaders.ContainsKey("Allow"));
+            await replay.StepAsync(BoundRead(kind + "-focus-survives-earlier-guard", tenant, format, focus, binding));
+        });
     }
+
+    /// <summary>Share setup across compatible ValidateGetPreferenceCases variants.</summary>
+    public static IEnumerable<object[]> ValidateGetPreferenceCasesGrouped =>
+        GroupReplayCases(ValidateGetPreferenceCases);
 
     /// <summary>HTTP error bodies honor ordinary Prefer handling without losing Allow or changing stored metadata.</summary>
     [Theory]
-    [MemberData(nameof(ValidateGetPreferenceCases))]
+    [MemberData(nameof(ValidateGetPreferenceCasesGrouped))]
     public async Task ValidateGetPreferencesPreserveState(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
+        string[] variants,
         string level)
     {
         Assert.Equal(CompatibilityTransport.Http, transport);
@@ -772,18 +803,22 @@ public partial class Sdk6ContractTests
         GeneratedResourceExpectation binding = new("prefer-focus-v1", "Patient", "1", "focus");
         await replay.StepAsync(new("prefer-focus", new(tenant.Name, "PUT", "Patient/focus") { Format = format, Content = focus },
             ResourceResponse("prefer-focus", focus, binding, HttpStatusCode.Created)));
-        Dictionary<string, string> headers = [];
-        if (kind != "default")
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            headers.Add("Prefer", "return=" + kind);
-        }
-        CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, "GET", ValidateOperationPath(level))
-        {
-            Format = format,
-            Headers = headers,
+            Dictionary<string, string> headers = [];
+            if (kind != "default")
+            {
+                headers.Add("Prefer", "return=" + kind);
+            }
+            CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, "GET", ValidateOperationPath(level))
+            {
+                Format = format,
+                Headers = headers,
+            });
+            AssertValidateGetRejection(replay, tenant, format, kind + "-prefer-rejection", response, minimal: kind == "minimal");
+            await replay.StepAsync(BoundRead(kind + "-focus-survives-prefer", tenant, format, focus, binding));
         });
-        AssertValidateGetRejection(replay, tenant, format, "prefer-rejection", response, minimal: kind == "minimal");
-        await replay.StepAsync(BoundRead("focus-survives-prefer", tenant, format, focus, binding));
     }
 
     /// <summary>Other operations retain their pre-existing GET/POST behavior, independently of discovery assertions.</summary>
@@ -1211,10 +1246,9 @@ public partial class Sdk6ContractTests
             [new("error", "not-supported", ValidateGetDiagnostic)]);
     }
 
-    private static async Task AssertValidateHttpEarlierGuard(CompatibilityTenant tenant, CompatibilityFormat format, string kind)
+    private static async Task AssertValidateHttpEarlierGuard(CompatibilityTenant tenant, CompatibilityFormat format, string[] variants)
     {
-        bool requiresAuth = kind.StartsWith("unauthorized-", StringComparison.Ordinal);
-        string level = kind[(kind.LastIndexOf('-') + 1)..];
+        bool requiresAuth = GuardSetup(variants[0]) == "unauthorized";
         await using CandleWebApplicationFactory factory = new(
         [
             new TenantConfiguration
@@ -1228,35 +1262,39 @@ public partial class Sdk6ContractTests
         ]);
         const string MissingTenant = "missing-operation-tenant";
         string baseUrl = requiresAuth ? tenant.BaseUrl : "http://localhost/fhir/" + MissingTenant;
-        // The missing instance also proves authorization precedes the store's existence check.
-        using HttpRequestMessage request = new(HttpMethod.Get, baseUrl + "/" + ValidateOperationPath(level, "missing"));
-        request.Headers.Accept.ParseAdd(WireContractAssertions.MediaType(format));
-        using HttpResponseMessage response = await factory.Client.SendAsync(request);
-        string body = await response.Content.ReadAsStringAsync();
-        Dictionary<string, string[]> headers = response.Headers.Concat(response.Content.Headers)
-            .ToDictionary(header => header.Key, header => header.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
-        Assert.Equal(requiresAuth ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, response.StatusCode);
-        Assert.False(headers.ContainsKey("Allow"));
-        foreach (CompatibilityHeaderExpectation header in NoExchangeHeaders())
+        await Assert.AllAsync(variants, async kind =>
         {
-            Assert.False(headers.ContainsKey(header.Name));
-        }
-        if (requiresAuth)
-        {
-            Assert.Empty(body);
-        }
-        else
-        {
-            Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
-            string handler = level switch
+            string level = kind[(kind.LastIndexOf('-') + 1)..];
+            // The missing instance also proves authorization precedes the store's existence check.
+            using HttpRequestMessage request = new(HttpMethod.Get, baseUrl + "/" + ValidateOperationPath(level, "missing"));
+            request.Headers.Accept.ParseAdd(WireContractAssertions.MediaType(format));
+            using HttpResponseMessage response = await factory.Client.SendAsync(request);
+            string body = await response.Content.ReadAsStringAsync();
+            Dictionary<string, string[]> headers = response.Headers.Concat(response.Content.Headers)
+                .ToDictionary(header => header.Key, header => header.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(requiresAuth ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, response.StatusCode);
+            Assert.False(headers.ContainsKey("Allow"));
+            foreach (CompatibilityHeaderExpectation header in NoExchangeHeaders())
             {
-                "system" => "GetSystemOperation",
-                "type" => "GetTypeOperation",
-                "instance" => "GetInstanceOperation",
-                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-            };
-            Assert.Equal($"{handler} <<< no tenant at {MissingTenant}!", body);
-        }
+                Assert.False(headers.ContainsKey(header.Name));
+            }
+            if (requiresAuth)
+            {
+                Assert.Empty(body);
+            }
+            else
+            {
+                Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+                string handler = level switch
+                {
+                    "system" => "GetSystemOperation",
+                    "type" => "GetTypeOperation",
+                    "instance" => "GetInstanceOperation",
+                    _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+                };
+                Assert.Equal($"{handler} <<< no tenant at {MissingTenant}!", body);
+            }
+        });
     }
 
     private static string PasDefinitionContent(CompatibilityFormat format, string operation) => (format, operation) switch

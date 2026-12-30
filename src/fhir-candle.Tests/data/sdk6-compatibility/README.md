@@ -8,12 +8,26 @@ parsers, models, or model inspectors.
 
 ## Shared setup for read-only cases
 
-Each release, transport and format has its own replay. For validation, each
-route also has its own replay. The 468 validation scenarios run in 36 xUnit
-rows of 13 targets, with a state check after every target. The 168 local
-reference scenarios run in 12 rows of 14 kinds, each retaining the
-oak/elm/oak sequence. `Assert.AllAsync` reports failures by kind within a
-row. Earlier execution counts below reflect the original individual rows.
+A scenario is one input combination. An xUnit row can run several scenarios
+against the same seeded store. Each release, transport and format keeps its
+own replay. The historical run counts below describe discovery at that time.
+
+| Group | Scenarios | xUnit rows | What stays separate |
+|---|---:|---:|---|
+| Validation targets | 468 | 36 | Each route checks state after every target. |
+| Local references | 168 | 12 | Each kind retains the oak/elm/oak sequence. |
+| Date query, storage, offsets and approximate windows | 1,176 | 336 | The 22 query inputs use one seed per boundary. Stored values that need different data share only GET and form POST. |
+| Search families, references, sorting, reverse chains, form encoding and presence | 756 | 144 | Sort directions and timestamp updates use separate stores. Each form input runs on all four routes. |
+| Operation routes, validation GET, preferences and earlier guards | 522 | 90 | Missing-tenant and authorization probes each share a host across levels, keeping the two configurations separate. |
+| Subscription replay, empty ranges, defaults, optional bodies and negative bounds | 816 | 144 | Fresh, populated, cleared and sparse histories remain distinct. Replay checks all content levels before adding the high-water control event. |
+
+The scenario matrices still enumerate individual variants for inventory
+checks. `GroupReplayCases` combines the fifth column and preserves the sixth
+when present. Use the partition key when variants need different initial
+state. `Assert.AllAsync` runs the variants sequentially and reports failures
+by input. Give each response a distinct binding name within the replay.
+Rerun the containing theory row to reproduce a failure with its preceding
+requests.
 
 ## Authoring and provenance
 

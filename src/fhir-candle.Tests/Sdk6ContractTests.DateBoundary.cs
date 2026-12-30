@@ -40,14 +40,16 @@ public partial class Sdk6ContractTests
     private const string DateBoundaryInvalidHour = "9999-12-31T24:00:00+01:00";
     private const string DateBoundaryHourProjection = "9999-12-31T23:00:00Z";
 
-    public static IEnumerable<object[]> DateBoundaryQueryCases => DateBoundaryReplayRows(
+    private static readonly string[] _dateBoundaryQueries =
+    [
         "0001", "0001-01", "0001-01-01", "9999", "9999-12", "9999-12-31",
         DateBoundaryFirstSecond, DateBoundaryLastSecond, DateBoundaryLastTick,
         "strict-alone", "lenient-alone", "strict-mixed", "lenient-mixed",
         "0001-02-29", "9999-12-31T24:00:00Z", "9999-12-31T23:59:59+00:60",
         "9999-12-31T23:59:59+14:01", "9999-12-31T23:59:59-14:01",
         "9999-12-31T23:59:59+15:00", "9999-12-31T23:59:59-15:00",
-        DateBoundaryBeforeUtc, DateBoundaryAfterUtc);
+        DateBoundaryBeforeUtc, DateBoundaryAfterUtc,
+    ];
 
     public static IEnumerable<object[]> DateBoundaryStoredCases => DateBoundaryReplayRows(
         "9999", "9999-12", "9999-12-31", DateBoundaryLastSecond, DateBoundaryLastTick,
@@ -66,41 +68,44 @@ public partial class Sdk6ContractTests
     {
         foreach (object[] row in ReplayCases)
         {
-            foreach (bool form in new[] { false, true })
+            foreach (string kind in kinds)
             {
-                foreach (string kind in kinds)
-                {
-                    yield return [row[1], row[2], row[3], form, kind];
-                }
+                yield return [row[1], row[2], row[3], kind];
             }
         }
     }
 
     [Theory]
-    [MemberData(nameof(DateBoundaryQueryCases))]
-    public async Task DateBoundaryQueryHandling(FhirReleases.FhirSequenceCodes version, CompatibilityTransport transport,
-        CompatibilityFormat format, bool form, string kind)
+    [MemberData(nameof(ReplayCases))]
+    public async Task DateBoundaryQueryHandling(string label, FhirReleases.FhirSequenceCodes version,
+        CompatibilityTransport transport, CompatibilityFormat format)
     {
+        Assert.NotEmpty(label);
         SearchGraph graph = DateBoundaryGraph(version, format);
         await using CompatibilityReplay replay = new(SearchScenario("m12-query", graph), transport);
         string alpha = await WriteDateBoundaryScalar(replay, graph, "Patient", "2000-02-29", "Alpha");
         await WriteDateBoundaryScalar(replay, graph, "Patient", "1999-12-31", "Beta");
         await WriteDateBoundaryScalar(replay, graph, "Observation", "2000-02-29T12:34:56Z", "Ordinary");
 
+        await Assert.AllAsync(_dateBoundaryQueries, kind => AssertDateQuery(replay, graph, alpha, kind));
+    }
+
+    private static async Task AssertDateQuery(CompatibilityReplay replay, SearchGraph graph, string alpha, string kind)
+    {
         switch (kind)
         {
             case "strict-alone":
-                await AssertDateBoundaryFailure(replay, graph, form, kind, "Patient?name=Alpha&birthdate=0000", "birthdate");
+                await AssertDateBoundaryFailure(replay, graph, kind, "Patient?name=Alpha&birthdate=0000", "birthdate");
                 break;
             case "lenient-alone":
-                await AssertDateBoundarySearch(replay, graph, form,
+                await AssertDateBoundarySearch(replay, graph,
                     new(kind, "Patient?name=Alpha&birthdate=0000", [alpha]) { AppliedPath = "Patient?name=Alpha" }, strict: false);
                 break;
             case "strict-mixed":
-                await AssertDateBoundaryFailure(replay, graph, form, kind, "Patient?birthdate=0000,ge2000", "birthdate", "0000");
+                await AssertDateBoundaryFailure(replay, graph, kind, "Patient?birthdate=0000,ge2000", "birthdate", "0000");
                 break;
             case "lenient-mixed":
-                await AssertDateBoundarySearch(replay, graph, form, new(kind, "Patient?birthdate=0000,ge2000", [alpha]), strict: false);
+                await AssertDateBoundarySearch(replay, graph, new(kind, "Patient?birthdate=0000,ge2000", [alpha]), strict: false);
                 break;
             case "0001":
             case "0001-01":
@@ -108,18 +113,18 @@ public partial class Sdk6ContractTests
             case "9999":
             case "9999-12":
             case "9999-12-31":
-                await AssertDateBoundarySearch(replay, graph, form, new(kind, $"Patient?birthdate={kind}", []));
+                await AssertDateBoundarySearch(replay, graph, new(kind, $"Patient?birthdate={kind}", []));
                 break;
             case DateBoundaryFirstSecond:
             case DateBoundaryLastSecond:
             case DateBoundaryLastTick:
-                await AssertDateBoundarySearch(replay, graph, form, new(kind, $"Observation?date={kind}", []));
+                await AssertDateBoundarySearch(replay, graph, new(kind, $"Observation?date={kind}", []));
                 break;
             case "0001-02-29":
-                await AssertDateBoundaryFailure(replay, graph, form, kind, $"Patient?birthdate={kind}", "birthdate");
+                await AssertDateBoundaryFailure(replay, graph, kind, $"Patient?birthdate={kind}", "birthdate");
                 break;
             default:
-                await AssertDateBoundaryFailure(replay, graph, form, kind, $"Observation?date={kind}", "date");
+                await AssertDateBoundaryFailure(replay, graph, kind, $"Observation?date={kind}", "date");
                 break;
         }
     }
@@ -127,7 +132,7 @@ public partial class Sdk6ContractTests
     [Theory]
     [MemberData(nameof(DateBoundaryStoredCases))]
     public async Task DateBoundaryStoredValues(FhirReleases.FhirSequenceCodes version, CompatibilityTransport transport,
-        CompatibilityFormat format, bool form, string kind)
+        CompatibilityFormat format, string kind)
     {
         SearchGraph graph = DateBoundaryGraph(version, format);
         await using CompatibilityReplay replay = new(SearchScenario("m12-stored", graph), transport);
@@ -141,9 +146,9 @@ public partial class Sdk6ContractTests
             string monthId = await WriteDateBoundaryScalar(replay, graph, "Patient", month, "Month");
             string dayId = await WriteDateBoundaryScalar(replay, graph, "Patient", day, "Day");
             await WriteDateBoundaryScalar(replay, graph, "Patient", "2000-02-29", "Ordinary");
-            await AssertDateBoundarySearch(replay, graph, form, new("year", $"Patient?birthdate=eq{year}", [yearId, monthId, dayId]));
-            await AssertDateBoundarySearch(replay, graph, form, new("month", $"Patient?birthdate=eq{month}", [monthId, dayId]));
-            await AssertDateBoundarySearch(replay, graph, form, new("day", $"Patient?birthdate=eq{day}", [dayId]));
+            await AssertDateBoundarySearch(replay, graph, new("year", $"Patient?birthdate=eq{year}", [yearId, monthId, dayId]));
+            await AssertDateBoundarySearch(replay, graph, new("month", $"Patient?birthdate=eq{month}", [monthId, dayId]));
+            await AssertDateBoundarySearch(replay, graph, new("day", $"Patient?birthdate=eq{day}", [dayId]));
         }
         else if (kind == "first-observation-precision")
         {
@@ -151,10 +156,10 @@ public partial class Sdk6ContractTests
             string nextTick = await WriteDateBoundaryScalar(replay, graph, "Observation", "0001-01-01T00:00:00.0000001Z", "NextTick");
             await WriteDateBoundaryScalar(replay, graph, "Observation", "2000-02-29T00:00:00Z", "Ordinary");
             // A seven-digit fraction is one tick wide, so it lies inside the first whole second.
-            await AssertDateBoundarySearch(replay, graph, form, new("first-eq", $"Observation?date=eq{DateBoundaryFirstSecond}", [first, nextTick]));
-            await AssertDateBoundarySearch(replay, graph, form, new("next-tick-eq", "Observation?date=eq0001-01-01T00:00:00.0000001Z", [nextTick]));
-            await AssertDateBoundarySearch(replay, graph, form, new("first-lt", $"Observation?date=lt{DateBoundaryFirstSecond}", []));
-            await AssertDateBoundarySearch(replay, graph, form, new("next-tick-lt", "Observation?date=lt0001-01-01T00:00:00.0000001Z", [first]));
+            await AssertDateBoundarySearch(replay, graph, new("first-eq", $"Observation?date=eq{DateBoundaryFirstSecond}", [first, nextTick]));
+            await AssertDateBoundarySearch(replay, graph, new("next-tick-eq", "Observation?date=eq0001-01-01T00:00:00.0000001Z", [nextTick]));
+            await AssertDateBoundarySearch(replay, graph, new("first-lt", $"Observation?date=lt{DateBoundaryFirstSecond}", []));
+            await AssertDateBoundarySearch(replay, graph, new("next-tick-lt", "Observation?date=lt0001-01-01T00:00:00.0000001Z", [first]));
         }
         else if (kind == "last-observation-precision")
         {
@@ -162,10 +167,10 @@ public partial class Sdk6ContractTests
             await WriteDateBoundaryScalar(replay, graph, "Observation", "2000-02-29T00:00:00Z", "Ordinary");
             foreach (string literal in new[] { "9999", "9999-12", "9999-12-31", DateBoundaryLastSecond })
             {
-                await AssertDateBoundarySearch(replay, graph, form, new($"last-eq-{literal}", $"Observation?date=eq{literal}", [last]));
+                await AssertDateBoundarySearch(replay, graph, new($"last-eq-{literal}", $"Observation?date=eq{literal}", [last]));
             }
-            await AssertDateBoundarySearch(replay, graph, form, new("last-gt", $"Observation?date=gt{DateBoundaryLastSecond}", []));
-            await AssertDateBoundarySearch(replay, graph, form, new("last-sa", $"Observation?date=sa{DateBoundaryLastSecond}", []));
+            await AssertDateBoundarySearch(replay, graph, new("last-gt", $"Observation?date=gt{DateBoundaryLastSecond}", []));
+            await AssertDateBoundarySearch(replay, graph, new("last-sa", $"Observation?date=sa{DateBoundaryLastSecond}", []));
         }
         else
         {
@@ -175,14 +180,14 @@ public partial class Sdk6ContractTests
             string key = observation ? "date" : "birthdate";
             string last = await WriteDateBoundaryScalar(replay, graph, type, kind, "Last");
             await WriteDateBoundaryScalar(replay, graph, type, observation ? "1999-12-31T23:59:59Z" : "1999-12-31", "Earlier");
-            await AssertDateBoundarySearch(replay, graph, form, new("stored-" + kind, $"{type}?{key}=ge2000", [last]));
+            await AssertDateBoundarySearch(replay, graph, new("stored-" + kind, $"{type}?{key}=ge2000", [last]));
         }
     }
 
     [Theory]
     [MemberData(nameof(DateBoundaryOffsetCases))]
     public async Task DateBoundaryOffsetsProjectInUtc(FhirReleases.FhirSequenceCodes version, CompatibilityTransport transport,
-        CompatibilityFormat format, bool form, string kind)
+        CompatibilityFormat format, string kind)
     {
         SearchGraph graph = DateBoundaryGraph(version, format);
         await using CompatibilityReplay replay = new(SearchScenario("m12-offset", graph), transport);
@@ -205,13 +210,13 @@ public partial class Sdk6ContractTests
         string id = await WriteDateBoundaryScalar(replay, graph, "Observation", match, "Match");
         // Keep the UTC terminal-second control independent of the stored string parser for the shifted case.
         await WriteDateBoundaryScalar(replay, graph, "Observation", control, "Control", period: kind.StartsWith("upper-shift", StringComparison.Ordinal));
-        await AssertDateBoundarySearch(replay, graph, form, new(kind, $"Observation?date={query}", [id]));
+        await AssertDateBoundarySearch(replay, graph, new(kind, $"Observation?date={query}", [id]));
     }
 
     [Theory]
     [MemberData(nameof(DateBoundaryApproximateCases))]
     public async Task DateBoundaryApproximateWindows(FhirReleases.FhirSequenceCodes version, CompatibilityTransport transport,
-        CompatibilityFormat format, bool form, string kind)
+        CompatibilityFormat format, string kind)
     {
         SearchGraph graph = DateBoundaryGraph(version, format);
         await using CompatibilityReplay replay = new(SearchScenario("m12-ap", graph), transport);
@@ -235,9 +240,9 @@ public partial class Sdk6ContractTests
         await WriteDateBoundaryScalar(replay, graph, type, outside, "Outside");
         if (kind.EndsWith("-overflow", StringComparison.Ordinal))
         {
-            await AssertDateBoundarySearch(replay, graph, form, new("non-ap-control", $"{type}?{key}=eq{literal}", []));
+            await AssertDateBoundarySearch(replay, graph, new("non-ap-control", $"{type}?{key}=eq{literal}", []));
         }
-        await AssertDateBoundarySearch(replay, graph, form, new(kind, $"{type}?{key}=ap{literal}", [match]));
+        await AssertDateBoundarySearch(replay, graph, new(kind, $"{type}?{key}=ap{literal}", [match]));
     }
 
     [Theory]
@@ -597,6 +602,13 @@ public partial class Sdk6ContractTests
         graph.Generated.Add(identity, generated);
         return identity;
     }
+
+    private static Task AssertDateBoundarySearch(CompatibilityReplay replay, SearchGraph graph, SearchProbe probe, bool strict = true) =>
+        Assert.AllAsync(new[] { false, true }, form => AssertDateBoundarySearch(replay, graph, form, probe, strict));
+
+    private static Task AssertDateBoundaryFailure(CompatibilityReplay replay, SearchGraph graph,
+        string id, string path, string key, string? rejectedAlternative = null) =>
+        Assert.AllAsync(new[] { false, true }, form => AssertDateBoundaryFailure(replay, graph, form, id, path, key, rejectedAlternative));
 
     private static Task AssertDateBoundarySearch(CompatibilityReplay replay, SearchGraph graph, bool form, SearchProbe probe, bool strict = true) =>
         AssertSearchRequest(replay, graph, probe, SearchRequest(graph, probe.Path, form, DateBoundaryHeaders(strict)));
