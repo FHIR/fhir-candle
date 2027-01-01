@@ -6,6 +6,29 @@ implementation. Expectations are reviewed C# records and raw synthetic inputs.
 Neither the scenario definitions nor `WireContractAssertions` use Firely
 parsers, models, or model inspectors.
 
+## Shared setup for read-only cases
+
+A scenario is one input combination. An xUnit row can run several scenarios
+against the same seeded store. Each release, transport and format keeps its
+own replay. The historical run counts below describe discovery at that time.
+
+| Group | Scenarios | xUnit rows | What stays separate |
+|---|---:|---:|---|
+| Validation targets | 468 | 36 | Each route checks state after every target. |
+| Local references | 168 | 12 | Each kind retains the oak/elm/oak sequence. |
+| Date query, storage, offsets and approximate windows | 1,176 | 336 | The 22 query inputs use one seed per boundary. Stored values that need different data share only GET and form POST. |
+| Search families, references, sorting, reverse chains, form encoding and presence | 756 | 144 | Sort directions and timestamp updates use separate stores. Each form input runs on all four routes. |
+| Operation routes, validation GET, preferences and earlier guards | 522 | 90 | Missing-tenant and authorization probes each share a host across levels, keeping the two configurations separate. |
+| Subscription replay, empty ranges, defaults, optional bodies and negative bounds | 816 | 144 | Fresh, populated, cleared and sparse histories remain distinct. Replay checks all content levels before adding the high-water control event. |
+
+The scenario matrices still enumerate individual variants for inventory
+checks. `GroupReplayCases` combines the fifth column and preserves the sixth
+when present. Use the partition key when variants need different initial
+state. `Assert.AllAsync` runs the variants sequentially and reports failures
+by input. Give each response a distinct binding name within the replay.
+Rerun the containing theory row to reproduce a failure with its preceding
+requests.
+
 ## Authoring and provenance
 
 Every `CompatibilityScenario` has an ID, an evidence citation, explicit named
@@ -430,7 +453,7 @@ The authored additions are:
 | `PostSearchPreservesRepeatedParametersAndEncoding` | 192 | Four routes × four groups × the matrix: single/comma/repeated values, encoded values/modifiers/keys, body-before-query repetitions, and empty forms/values. The original string/date probes remain. System searches explicitly declare `_type=Observation`. |
 | `MissingSearchDistinguishesComplexValuesAndPrimitiveExtensions` | 84 | Seven presence groups: HumanName, Quantity, Reference, extension-only birthDate, false, zero, and multivalued given names with one extension-only and one populated primitive. |
 | `IncludedFullUrlsIdentifyReturnedResources` | 36 | Include/revinclude at the configured root on both boundaries, plus independent HTTP forwarded-root rows, retaining exact content, total, mode, deduplication and identity assertions. |
-| `LocalReferenceEquivalenceRejectsForeignBases` | 168 | Fourteen groups covering both local spellings, exact foreign references with local-negative controls, authority/tenant/prefix boundaries, URN/OID/type/canonical preservation, reverse chains, reverse includes, and both compartment routes. |
+| `LocalReferenceEquivalenceRejectsForeignBases` | 12 rows × 14 kinds | Fourteen groups covering both local spellings, exact foreign references with local-negative controls, authority/tenant/prefix boundaries, URN/OID/type/canonical preservation, reverse chains, reverse includes, and both compartment routes. |
 | `CompartmentReplayUsesExistingMethods` | 12 | The complete original successful compartment definition/type/sibling/create/update/delete lifecycle through the supported boundary. |
 | `GenericCompartmentDispatchRemainsUnsupported` | 6 | Direct generic GET/form dispatch for both compartment routes remains unsuccessful/501, with its actual empty serialized fields kept distinct from its outcome object. |
 | `SearchRecoveryTheoryDataIsNonEmptyAndLabeled` | 1 fact | Pins the additional 642 replay rows and their labels without replacing the original inventory fact. |
@@ -666,7 +689,7 @@ tests are unchanged.
 
 | Test / matrix | Authored rows and boundaries | Independent provenance and contract |
 |---|---|---|
-| `ValidatePreservesTargetAndIssueContract` | 468: 13 targets × system/type/instance × R4/R4B/R5 × JSON/XML × HTTP/direct | `TestValidateOperation` H1/H2/M1/L4 and `docs/user/operations/validate.md`. Bare/wrapped valid targets, missing Observation.code, invalid boolean, invalid FHIR XHTML, ignored mode/profile, no body, no-target Parameters, malformed syntax. Valid/invalid parseable targets are 200; no target is 422; malformed syntax is pre-operation 415. Valid stored Patient focus is unchanged when an invalid Observation body takes precedence. |
+| `ValidatePreservesTargetAndIssueContract` | 36 rows (system/type/instance × R4/R4B/R5 × JSON/XML × HTTP/direct) × 13 targets | `TestValidateOperation` H1/H2/M1/L4 and `docs/user/operations/validate.md`. Bare/wrapped valid targets, missing Observation.code, invalid boolean, invalid FHIR XHTML, ignored mode/profile, no body, no-target Parameters, malformed syntax. Valid/invalid parseable targets are 200; no target is 422; malformed syntax is pre-operation 415. Valid stored Patient focus is unchanged when an invalid Observation body takes precedence. |
 | `OperationStoreAccessorPreservesOwnership` | 12: all three versions/formats/boundaries, two same-version tenants each | Existing replay/factory ownership. Actual store sees the boundary's Patient write; sibling does not. Unknown/case-mismatched tenants and disposed access throw. No process-static manager, replacement store, or HTTP bypass. |
 | `OperationDiscoveryIsVersionAndPackageCorrect` | 24: absent/PAS package × full 12-row matrix | `IFhirOperation` declarations, `GetDefinition`, `CheckLoadedOperations`, and `docs/technical/operations-and-hooks.md`. Exact eight common operation identities/canonicals, generated IDs, implementation versions/levels/state/resource restrictions, Op class naming and GET/POST declarations. R4-only `$submit`/`$inquire` additionally require PAS and use the supplied literal definitions below, not generated IDs; R4B/R5 cannot acquire them by loading its package ID. Definitions, dispatch, and capability advertisements are separately checked on the same store, with metadata read before loading and again afterward. |
 | `OperationRoutesPreserveSupportedBoundaries` | 204: 17 independently labeled route/method probes × full matrix | Existing operation level/resource restrictions and the documented POST-only `$validate` contract. Supported system `$convert`, GET/POST Subscription `$status`; wrong levels/resources, missing instances, invalid hook input, unknown operation, PATCH operation boundary, and GET `$validate` rejection. All twelve original GET rows now require the approved 405/error/not-supported diagnostic, no direct resource, and exactly HTTP `Allow: POST`, followed by an unchanged focus read. HTTP's unsupported PATCH is still 405/empty with GET/POST Allow; the unsupported generic direct dispatch remains 501 without invented serialized fields. |

@@ -54,6 +54,7 @@ See the [changelog](changelog.md) for release notes. Full documentation lives in
   - [Subscriptions reference implementation](docs/user/subscriptions-ri.md)
   - [Using OpenTelemetry](docs/user/opentelemetry.md)
   - [`$validate` operation](docs/user/operations/validate.md)
+  - [Digital signatures](docs/user/digital-signatures.md)
 - **Contributors** — architecture and internals: [docs/technical/](docs/technical/)
   - [Release process](docs/technical/releasing.md) — published tagged releases,
     package qualification, NuGet trusted publishing, and versioned containers.
@@ -110,6 +111,7 @@ For arguments, build, and release-output details on all platforms, see
 - [Subscriptions reference implementation](docs/user/subscriptions-ri.md) — run the FHIR Subscriptions RI stack.
 - [Using OpenTelemetry](docs/user/opentelemetry.md) — export traces via `--otel-otlp-endpoint`.
 - [`$validate` operation](docs/user/operations/validate.md) — structural resource validation.
+- [Digital signatures](docs/user/digital-signatures.md) — test signing and verification, including native JAdES for JSON Bundles, for the January 2027 Connectathon track.
 
 # To-Do
 Note: items are unsorted within their priorities
