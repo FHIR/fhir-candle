@@ -84,7 +84,7 @@ public static class ValidatePrimitiveLexicalRules
         // 1. Suppress SDK literal errors for leap-second values that are otherwise valid.
         foreach ((PrimitiveType primitive, _) in primitives)
         {
-            if ((primitive.ObjectValue is string raw) &&
+            if ((primitive.JsonValue is string raw) &&
                 IsValidLeapSecondLiteral(primitive, raw))
             {
                 string sdkMessage = SdkLiteralMessage(raw, primitive.TypeName);
@@ -104,7 +104,7 @@ public static class ValidatePrimitiveLexicalRules
                 continue;
             }
 
-            string raw = primitive.ObjectValue as string ?? string.Empty;
+            string raw = primitive.JsonValue as string ?? string.Empty;
             string sdkMessage = SdkLiteralMessage(raw, primitive.TypeName);
 
             // If the SDK already reported this literal as invalid, do not duplicate it.
@@ -163,7 +163,7 @@ public static class ValidatePrimitiveLexicalRules
         {
             case Time:
                 {
-                    if (primitive.ObjectValue is not string raw)
+                    if (primitive.JsonValue is not string raw)
                     {
                         return null;
                     }
@@ -184,7 +184,7 @@ public static class ValidatePrimitiveLexicalRules
             case FhirDateTime:
             case Instant:
                 {
-                    if (primitive.ObjectValue is not string raw)
+                    if (primitive.JsonValue is not string raw)
                     {
                         return null;
                     }
@@ -199,14 +199,9 @@ public static class ValidatePrimitiveLexicalRules
 
             case Base64Binary:
                 {
-                    bool isEmpty = primitive.ObjectValue switch
-                    {
-                        string s => s.Length == 0,
-                        byte[] b => b.Length == 0,
-                        _ => false,
-                    };
-
-                    return isEmpty ? "an empty value is not permitted." : null;
+                    return primitive.JsonValue is string { Length: 0 }
+                        ? "an empty value is not permitted."
+                        : null;
                 }
         }
 
