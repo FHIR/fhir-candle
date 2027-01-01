@@ -87,9 +87,12 @@ public sealed partial class DigitalSignatureTests
         await Check(client, path, existing.Replace("other", "edited"), "edited unsigned Provenance", false);
 
         string exponent = await Send(client, sign, Source.Replace("1.10", "1e3"));
-        Assert.Contains("1e3", exponent);
+        JsonNode changed = JsonNode.Parse(exponent)!;
+        JsonNode quantity = changed["entry"]![0]!["resource"]!["valueQuantity"]!;
+        Assert.Equal("1e3", quantity["value"]!.ToJsonString());
         await Check(client, path, exponent, "exponent", true);
-        await Check(client, path, exponent.Replace("1e3", "1000"), "changed exponent", false);
+        quantity["value"] = 1000;
+        await Check(client, path, changed.ToJsonString(), "changed exponent", false);
 
         string reviewed = await Send(client, counter, signed);
         await Check(client, path, reviewed, "reviewed", true, true);
