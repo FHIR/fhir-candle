@@ -16,8 +16,8 @@
             Based on loaded packages, this server also implements the following pages:
         </FluentLabel>
 
-        <FluentDataGrid Items="@RiPages" ShowHover="true">
-            <PropertyColumn Title="Directive" Property="@(p => p.ContentFor)" Sortable="true" Tooltip="true" IsDefaultSortColumn="true">
+        <FluentDataGrid DefaultSort="@([new DataGridSortDefinition("Directive", DataGridSortDirection.Ascending)])" Items="@RiPages" ShowHover="true">
+            <PropertyColumn Title="Directive" Property="@(p => p.ContentFor)" Sortable="true" Tooltip="true">
             </PropertyColumn>
 
             <TemplateColumn Title="Name">

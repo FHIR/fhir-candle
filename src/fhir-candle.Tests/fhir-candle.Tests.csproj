@@ -6,10 +6,10 @@
       <RootNamespace>fhir.candle.Tests</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
-		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
 		<PackageReference Include="Shouldly" Version="4.3.0" />
 		<PackageReference Include="xunit" Version="2.9.3" />
-		<PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
+		<PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 			<PrivateAssets>all</PrivateAssets>
 		</PackageReference>
@@ -17,18 +17,18 @@
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 			<PrivateAssets>all</PrivateAssets>
 		</PackageReference>
-		<PackageReference Include="Hl7.Fhir.R4" Version="6.9.0" Aliases="coreR4" />
-		<PackageReference Include="Hl7.Fhir.R4B" Version="6.9.0" Aliases="coreR4B" />
-		<PackageReference Include="Hl7.Fhir.R5" Version="6.9.0" Aliases="coreR5" />
-		<PackageReference Include="Hl7.Fhir.R6" Version="6.9.0" Aliases="coreR6" />
-        <PackageReference Include="System.CommandLine" Version="3.0.0" />
+		<PackageReference Include="Hl7.Fhir.R4" Version="6.10.0" Aliases="coreR4" />
+		<PackageReference Include="Hl7.Fhir.R4B" Version="6.10.0" Aliases="coreR4B" />
+		<PackageReference Include="Hl7.Fhir.R5" Version="6.10.0" Aliases="coreR5" />
+		<PackageReference Include="Hl7.Fhir.R6" Version="6.10.0" Aliases="coreR6" />
+        <PackageReference Include="System.CommandLine" Version="3.0.1" />
         <PackageReference Include="System.CommandLine.NamingConventionBinder" Version="2.0.0-beta5.25306.1" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
-		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="11.0.0" />
+		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
+		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
 	</ItemGroup>
 	<ItemGroup>
 		<Content Include="data\r4-synthea\Bundle-transaction-01.json" />
