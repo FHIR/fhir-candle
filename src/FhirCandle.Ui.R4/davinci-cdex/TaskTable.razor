@@ -6,8 +6,8 @@
 
 @implements IDisposable
 
-<FluentDataGrid Items="@FilteredItems" GridTemplateColumns="0.75fr 0.5fr 1fr 2fr" ShowHover="true">
-    <PropertyColumn Title="Id" Property="@(t => t.Id)" Sortable="true" Filtered="!string.IsNullOrWhiteSpace(IdFilter)" Tooltip="true"  IsDefaultSortColumn="true">
+<FluentDataGrid DefaultSort="@([new DataGridSortDefinition("Id", DataGridSortDirection.Ascending)])" Items="@FilteredItems" GridTemplateColumns="0.75fr 0.5fr 1fr 2fr" ShowHover="true">
+    <PropertyColumn Title="Id" Property="@(t => t.Id)" Sortable="true" Filtered="!string.IsNullOrWhiteSpace(IdFilter)" Tooltip="true">
         <ColumnOptions>
             <div class="search-box">
                 <FluentTextInput

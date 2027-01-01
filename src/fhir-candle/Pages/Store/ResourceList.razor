@@ -6,7 +6,7 @@
     <FluentLabel Size="LabelSize.Large" Weight="LabelWeight.Semibold">@ResourceType Resources</FluentLabel>
     @{ SmartViewerSession.View view = Session.Display;
        IResourceStore? resources = view.AdminStore?.GetValueOrDefault(ResourceType ?? string.Empty); }
-    <FluentDataGrid @key="view" Items="@Filtered(view)" ShowHover="true">
+    <FluentDataGrid DefaultSort="@([new DataGridSortDefinition("Name", DataGridSortDirection.Ascending)])" @key="view" Items="@Filtered(view)" ShowHover="true">
         <TemplateColumn Title="Id" Sortable="true" Filtered="@(_idFilter.Length > 0)">
             <ColumnOptions><input type="search" aria-label="Filter by resource ID" @bind="_idFilter" @bind:event="oninput" /></ColumnOptions>
             <ChildContent>
@@ -15,7 +15,7 @@
         </TemplateColumn>
         @if (resources?.ResourcesHaveName == true)
         {
-            <PropertyColumn Title="Name" Property="@(r => r.Name)" Sortable="true" IsDefaultSortColumn="true" Filtered="@(_nameFilter.Length > 0)">
+            <PropertyColumn Title="Name" Property="@(r => r.Name)" Sortable="true" Filtered="@(_nameFilter.Length > 0)">
                 <ColumnOptions><input type="search" aria-label="Filter by name" @bind="_nameFilter" @bind:event="oninput" /></ColumnOptions>
             </PropertyColumn>
         }

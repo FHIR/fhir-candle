@@ -3,7 +3,7 @@
     <!-- Solution-wide properties for NuGet packaging -->
 
   <PropertyGroup>
-    <CandleFluentUIVersion>5.1.0</CandleFluentUIVersion>
+    <CandleFluentUIVersion>5.2.0</CandleFluentUIVersion>
   </PropertyGroup>
 
   <ItemGroup>

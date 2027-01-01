@@ -8,7 +8,7 @@
     
     @* <FluentLabel>Selected Ids: @(string.Join(", ", SelectedIds))</FluentLabel> *@
 
-    <FluentDataGrid Items="@FilteredItems" GridTemplateColumns="@ColSizes" RowClass="@(itr => SelectedIds.Contains(itr.Id) ? "highlighted-row" : null)" ItemKey="@(i => i.Id)" OnRowClick="HandleRowFocus" TGridItem=InstanceTableRec>
+    <FluentDataGrid DefaultSort="@([new DataGridSortDefinition("Name", DataGridSortDirection.Ascending)])" Items="@FilteredItems" GridTemplateColumns="@ColSizes" RowClass="@(itr => SelectedIds.Contains(itr.Id) ? "highlighted-row" : null)" ItemKey="@(i => i.Id)" OnRowClick="HandleRowFocus" TGridItem=InstanceTableRec>
         <PropertyColumn Title="Id" Property="@(t => t.Id)" Sortable="true" Filtered="!string.IsNullOrWhiteSpace(IdFilter)" Tooltip="true">
             <ColumnOptions>
                 <div class="search-box">
@@ -24,7 +24,7 @@
 
         @if (ResourceStore.ResourcesHaveName)
         {
-            <PropertyColumn Title="Name" Property="@(t => t.Name)" Sortable="true" Filtered="!string.IsNullOrWhiteSpace(NameFilter)" Tooltip="true" IsDefaultSortColumn="true">
+            <PropertyColumn Title="Name" Property="@(t => t.Name)" Sortable="true" Filtered="!string.IsNullOrWhiteSpace(NameFilter)" Tooltip="true">
                 <ColumnOptions>
                     <div class="search-box">
                         <FluentTextInput
