@@ -18,6 +18,7 @@ or in your editor.
 - [Getting started](user/getting-started.md)
 - [Tenants, search paging, and SMART access](user/tenants.md)
 - [`$validate` operation reference](user/operations/validate.md)
+- [Digital signatures (January 2027 track)](user/digital-signatures.md)
 - [Strict mode (`--strict`)](user/strict-mode.md)
 - [Architecture](technical/architecture.md)
 - [Building and testing](technical/building-and-testing.md)

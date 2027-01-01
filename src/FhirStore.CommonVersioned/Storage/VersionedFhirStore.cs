@@ -3715,7 +3715,8 @@ public partial class VersionedFhirStore : IFhirStore
             ctx,
             out FhirResponseContext resp);
 
-        string sr = resp.Resource is null ? string.Empty : SerializationUtils.SerializeFhir((Resource)resp.Resource, ctx.DestinationFormat, ctx.SerializePretty);
+        string sr = resp.SerializedResource.Length > 0 ? resp.SerializedResource :
+            resp.Resource is null ? string.Empty : SerializationUtils.SerializeFhir((Resource)resp.Resource, ctx.DestinationFormat, ctx.SerializePretty);
         string so = resp.Outcome is null ? string.Empty : SerializationUtils.SerializeFhir((Resource)resp.Outcome, ctx.DestinationFormat, ctx.SerializePretty);
 
         response = resp with
@@ -3898,6 +3899,7 @@ public partial class VersionedFhirStore : IFhirStore
         response = new()
         {
             Resource = r,
+            SerializedResource = ReferenceEquals(r, opResponse.Resource) ? opResponse.SerializedResource : string.Empty,
             ResourceType = r?.TypeName ?? string.Empty,
             Id = r?.Id ?? string.Empty,
             Outcome = opResponse.Outcome ?? SerializationUtils.BuildOutcomeForRequest(

@@ -26,6 +26,27 @@ public partial class Sdk6ContractTests
         FhirReleases.FhirSequenceCodes.R5,
     ];
 
+    // Keep the original scenario inventories. Group only the variant column, preserving
+    // any extra dimension (e.g. method or sort direction) and incompatible seed states.
+    private static IEnumerable<object[]> GroupReplayCases(
+        IEnumerable<object[]> cases, Func<string, string>? partition = null)
+    {
+        foreach (IGrouping<(object Version, object Transport, object Format, object? Extra, string State), object[]> group in
+            cases.GroupBy(row => (row[1], row[2], row[3], row.ElementAtOrDefault(5), partition?.Invoke((string)row[4]) ?? string.Empty)))
+        {
+            (object version, object transport, object format, object? extra, string state) = group.Key;
+            string label = $"{version} / {transport} / {format}";
+            string[] variants = group.Select(row => (string)row[4]).ToArray();
+            if (!string.IsNullOrEmpty(state))
+            {
+                label += " / " + state;
+            }
+            yield return extra is null
+                ? [label, version, transport, format, variants]
+                : [label, version, transport, format, variants, extra];
+        }
+    }
+
     /// <summary>Labeled, non-empty inputs reusable by later domain-specific partial classes.</summary>
     public static IEnumerable<object[]> ReplayCases
     {

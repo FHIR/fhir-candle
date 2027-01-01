@@ -104,7 +104,13 @@ public partial class Sdk6ContractTests
 
     /// <summary>Every literal empty selection must retain only its native status entry.</summary>
     public static IEnumerable<object[]> SubscriptionEventsEmptyCases =>
-        SubscriptionEventsMethodRows("events-empty", ["empty", "cleared", "no-match", "gap", "reversed"]);
+        SubscriptionEventsMethodRows("events-empty", _emptyRangeKinds);
+
+    private static readonly string[] _emptyRangeKinds = ["empty", "cleared", "no-match", "gap", "reversed"];
+
+    /// <summary>Each distinct history supports both GET and POST.</summary>
+    public static IEnumerable<object[]> SubscriptionEventsEmptyHistories =>
+        OperationRows("events-empty", _emptyRangeKinds);
 
     /// <summary>Missing or malformed bounds use GET; the body-precedence row always supplies all parameters.</summary>
     public static IEnumerable<object[]> SubscriptionEventsDefaultCases =>
@@ -199,15 +205,19 @@ public partial class Sdk6ContractTests
         await RunSubscriptionEventsChild(nameof(SubscriptionEventsConcurrentSelectionIsIsolated));
     }
 
+    /// <summary>Share setup across compatible SubscriptionEventsReplayCases variants.</summary>
+    public static IEnumerable<object[]> SubscriptionEventsReplayCasesGrouped =>
+        GroupReplayCases(SubscriptionEventsReplayCases);
+
     /// <summary>Retained replay is inclusive and ascending regardless of history insertion order.</summary>
     [Theory]
-    [MemberData(nameof(SubscriptionEventsReplayCases))]
+    [MemberData(nameof(SubscriptionEventsReplayCasesGrouped))]
     public async Task SubscriptionEventsReplayPreservesInclusiveBoundsAndContent(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string contentLevel,
+        string[] variants,
         string method)
     {
         CompatibilityTenant tenant = Tenant(version, $"events-{VersionName(version)}");
@@ -220,29 +230,34 @@ public partial class Sdk6ContractTests
         NotificationEventContract[] events = await GenerateSubscriptionReplayEvents(replay, graph, capture, 2);
         ReverseSubscriptionHistory(subscription);
 
-        await AssertSubscriptionEventsReplay(replay, graph, "inclusive", method, 1, 2, contentLevel, events, 2);
-        await AssertSubscriptionEventsReplay(replay, graph, "singleton", method, 2, 2, contentLevel, [events[1]], 2);
-        await AssertSubscriptionEventsReplay(replay, graph, "requested-upper", method, 0, 1, contentLevel, [events[0]], 2);
+        await Assert.AllAsync(variants, async contentLevel =>
+        {
+            await AssertSubscriptionEventsReplay(replay, graph, contentLevel + "-inclusive", method, 1, 2, contentLevel, events, 2);
+            await AssertSubscriptionEventsReplay(replay, graph, contentLevel + "-singleton", method, 2, 2, contentLevel, [events[1]], 2);
+            await AssertSubscriptionEventsReplay(replay, graph, contentLevel + "-requested-upper", method, 0, 1, contentLevel, [events[0]], 2);
+        });
 
         // A retained key above the reserved counter must not escape the captured high-water bound.
         subscription.RegisterEvent(subscription.GeneratedEvents[2] with { EventNumber = 3 });
         Assert.Equal(2, subscription.CurrentEventCount);
         Assert.Equal(3, subscription.GeneratedEvents.Count);
-        await AssertSubscriptionEventsReplay(replay, graph, "captured-upper", method, 1, 4, contentLevel, events, 2);
-        Assert.Equal(2, capture.Sent.Count);
-        Assert.Empty(subscription.NotificationErrors);
+        await Assert.AllAsync(variants, async contentLevel =>
+        {
+            await AssertSubscriptionEventsReplay(replay, graph, contentLevel + "-captured-upper", method, 1, 4, contentLevel, events, 2);
+            Assert.Equal(2, capture.Sent.Count);
+            Assert.Empty(subscription.NotificationErrors);
+        });
     }
 
     /// <summary>Empty, cleared, sparse, and reversed history selections cannot invoke legacy fallback.</summary>
     [Theory]
-    [MemberData(nameof(SubscriptionEventsEmptyCases))]
+    [MemberData(nameof(SubscriptionEventsEmptyHistories))]
     public async Task SubscriptionEventsEmptyRangesStayStatusOnly(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
-        string method)
+        string kind)
     {
         CompatibilityTenant tenant = Tenant(version, $"events-empty-{VersionName(version)}");
         CompatibilityScenario scenario = new(label, SubscriptionEvidence, [tenant], [MetadataStep(tenant, format)]);
@@ -284,20 +299,27 @@ public partial class Sdk6ContractTests
                 throw new ArgumentOutOfRangeException(nameof(kind));
         }
         Assert.Equal(total, subscription.CurrentEventCount);
-        await AssertSubscriptionEventsReplay(replay, graph, kind, method, since, until, "full-resource", [], total);
-        Assert.Equal(total, capture.Sent.Count);
-        Assert.Empty(subscription.NotificationErrors);
+        await Assert.AllAsync(new[] { "GET", "POST" }, async method =>
+        {
+            await AssertSubscriptionEventsReplay(replay, graph, kind + "-" + method, method, since, until, "full-resource", [], total);
+            Assert.Equal(total, capture.Sent.Count);
+            Assert.Empty(subscription.NotificationErrors);
+        });
     }
+
+    /// <summary>Share setup across compatible SubscriptionEventsDefaultCases variants.</summary>
+    public static IEnumerable<object[]> SubscriptionEventsDefaultCasesGrouped =>
+        GroupReplayCases(SubscriptionEventsDefaultCases);
 
     /// <summary>GET fallback, all six bound aliases, content defaults, and complete POST precedence stay compatible.</summary>
     [Theory]
-    [MemberData(nameof(SubscriptionEventsDefaultCases))]
+    [MemberData(nameof(SubscriptionEventsDefaultCasesGrouped))]
     public async Task SubscriptionEventsDefaultsAliasesAndBodyPrecedenceRemainStable(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         CompatibilityTenant tenant = Tenant(version, $"events-default-{VersionName(version)}");
         CompatibilityScenario scenario = new(label, SubscriptionEvidence, [tenant], [MetadataStep(tenant, format)]);
@@ -307,59 +329,67 @@ public partial class Sdk6ContractTests
         SubscriptionGraph graph = await SeedSubscriptionGraph(replay, tenant, format, "fhirpath");
         ParsedSubscription subscription = AssertParsedSubscription(capture.Store, "fhirpath", version);
         NotificationEventContract[] events = await GenerateSubscriptionReplayEvents(replay, graph, capture, 2);
-        string query = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "omitted-both" => "content=id-only",
-            "omitted-since" => "eventsUntilNumber=1&content=id-only",
-            "omitted-until" => "eventsSinceNumber=2&content=id-only",
-            "malformed-both" => "eventsSinceNumber=not-a-number&eventsUntilNumber=not-a-number&content=id-only",
-            "malformed-since" => "eventsSinceNumber=not-a-number&eventsUntilNumber=1&content=id-only",
-            "malformed-until" => "eventsSinceNumber=2&eventsUntilNumber=not-a-number&content=id-only",
-            "alias-camel" => "eventsSinceNumber=2&eventsUntilNumber=2&content=id-only",
-            "alias-lowercase" => "eventssincenumber=2&eventsuntilnumber=2&content=id-only",
-            "alias-dashed" => "events-since-number=2&events-until-number=2&content=id-only",
-            "default-content" => "eventsSinceNumber=2&eventsUntilNumber=2",
-            "body-precedence" => "eventsSinceNumber=1&eventsUntilNumber=1&content=empty",
-            "unknown" => "eventsSinceNumber=1&eventsUntilNumber=2&content=full-resource",
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        string id = kind == "unknown" ? "unknown-subscription" : SubscriptionId;
-        CompatibilityResponse response = await replay.SendAsync(new(tenant.Name,
-            kind == "body-precedence" ? "POST" : "GET", $"Subscription/{id}/$events?{query}")
-        {
-            Format = format,
-            Content = kind == "body-precedence" ? SubscriptionEventsParameters(graph, 2, 2, "id-only") : null,
-        });
-        if (kind == "unknown")
-        {
-            AssertExchangeFailureResponse(replay.Bindings, tenant, format, kind, response, HttpStatusCode.NotFound,
-                "not-found", "Instance Subscription/unknown-subscription does not exist on this server.", checkMediaType: true);
-        }
-        else
-        {
-            NotificationEventContract[] expected = kind switch
+            string query = kind switch
             {
-                "omitted-both" or "malformed-both" => events,
-                "omitted-since" or "malformed-since" => [events[0]],
-                _ => [events[1]],
+                "omitted-both" => "content=id-only",
+                "omitted-since" => "eventsUntilNumber=1&content=id-only",
+                "omitted-until" => "eventsSinceNumber=2&content=id-only",
+                "malformed-both" => "eventsSinceNumber=not-a-number&eventsUntilNumber=not-a-number&content=id-only",
+                "malformed-since" => "eventsSinceNumber=not-a-number&eventsUntilNumber=1&content=id-only",
+                "malformed-until" => "eventsSinceNumber=2&eventsUntilNumber=not-a-number&content=id-only",
+                "alias-camel" => "eventsSinceNumber=2&eventsUntilNumber=2&content=id-only",
+                "alias-lowercase" => "eventssincenumber=2&eventsuntilnumber=2&content=id-only",
+                "alias-dashed" => "events-since-number=2&events-until-number=2&content=id-only",
+                "default-content" => "eventsSinceNumber=2&eventsUntilNumber=2",
+                "body-precedence" => "eventsSinceNumber=1&eventsUntilNumber=1&content=empty",
+                "unknown" => "eventsSinceNumber=1&eventsUntilNumber=2&content=full-resource",
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
             };
-            AssertSubscriptionEventsResponse(replay, graph, kind, response,
-                kind == "default-content" ? "full-resource" : "id-only", expected, 2);
-        }
-        Assert.Equal(2, subscription.CurrentEventCount);
-        Assert.Equal(2, capture.Sent.Count);
-        Assert.Empty(subscription.NotificationErrors);
+            string id = kind == "unknown" ? "unknown-subscription" : SubscriptionId;
+            CompatibilityResponse response = await replay.SendAsync(new(tenant.Name,
+                kind == "body-precedence" ? "POST" : "GET", $"Subscription/{id}/$events?{query}")
+            {
+                Format = format,
+                Content = kind == "body-precedence" ? SubscriptionEventsParameters(graph, 2, 2, "id-only") : null,
+            });
+            if (kind == "unknown")
+            {
+                AssertExchangeFailureResponse(replay.Bindings, tenant, format, kind, response, HttpStatusCode.NotFound,
+                    "not-found", "Instance Subscription/unknown-subscription does not exist on this server.", checkMediaType: true);
+            }
+            else
+            {
+                NotificationEventContract[] expected = kind switch
+                {
+                    "omitted-both" or "malformed-both" => events,
+                    "omitted-since" or "malformed-since" => [events[0]],
+                    _ => [events[1]],
+                };
+                AssertSubscriptionEventsResponse(replay, graph, kind, response,
+                    kind == "default-content" ? "full-resource" : "id-only", expected, 2);
+            }
+            Assert.Equal(2, subscription.CurrentEventCount);
+            Assert.Equal(2, capture.Sent.Count);
+            Assert.Empty(subscription.NotificationErrors);
+        });
     }
+
+    /// <summary>Share setup across compatible SubscriptionEventsOptionalBodyCases variants.</summary>
+    public static IEnumerable<object[]> SubscriptionEventsOptionalBodyCasesGrouped =>
+        GroupReplayCases(SubscriptionEventsOptionalBodyCases, kind => kind == "fresh-history" ? "fresh" : "populated");
 
     /// <summary>Body presence overrides only its own query value, including name-only fallback inputs.</summary>
     [Theory]
-    [MemberData(nameof(SubscriptionEventsOptionalBodyCases))]
+    [MemberData(nameof(SubscriptionEventsOptionalBodyCasesGrouped))]
     public async Task SubscriptionEventsOptionalBodyMembersResolveIndependently(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind)
+        string[] variants)
     {
         const string ConflictingQuery = "eventsSinceNumber=2&eventsUntilNumber=2&content=empty";
         const string IdOnlyQuery = "eventsSinceNumber=2&eventsUntilNumber=2&content=id-only";
@@ -372,77 +402,81 @@ public partial class Sdk6ContractTests
         SubscriptionGraph graph = await SeedSubscriptionGraph(replay, tenant, format, "fhirpath");
         ParsedSubscription subscription = AssertParsedSubscription(capture.Store, "fhirpath", version);
         Assert.Equal("full-resource", subscription.ContentLevel);
-        int total = kind == "fresh-history" ? 0 : 3;
+        int total = variants[0] == "fresh-history" ? 0 : 3;
         NotificationEventContract[] events = await GenerateSubscriptionReplayEvents(replay, graph, capture, total);
-        (string Query, (string Name, string? Value)[] Members, long[] ExpectedNumbers, string ContentLevel) testCase = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "no-query-none" => (string.Empty, [], [1, 2, 3], "full-resource"),
-            "no-query-since" => (string.Empty, [("eventsSinceNumber", "2")], [2, 3], "full-resource"),
-            "no-query-until" => (string.Empty, [("eventsUntilNumber", "2")], [1, 2], "full-resource"),
-            "no-query-content" => (string.Empty, [("content", "id-only")], [1, 2, 3], "id-only"),
-            "no-query-bounds" => (string.Empty, [("eventsSinceNumber", "2"), ("eventsUntilNumber", "2")], [2], "full-resource"),
-            "no-query-since-content" => (string.Empty, [("eventsSinceNumber", "2"), ("content", "id-only")], [2, 3], "id-only"),
-            "no-query-until-content" => (string.Empty, [("eventsUntilNumber", "2"), ("content", "id-only")], [1, 2], "id-only"),
-            "no-query-complete" => (string.Empty,
-                [("eventsSinceNumber", "2"), ("eventsUntilNumber", "2"), ("content", "id-only")], [2], "id-only"),
-            "query-none" => (ConflictingQuery, [], [2], "empty"),
-            "query-since" => (ConflictingQuery, [("eventsSinceNumber", "1")], [1, 2], "empty"),
-            "query-until" => (ConflictingQuery, [("eventsUntilNumber", "3")], [2, 3], "empty"),
-            "query-content" => (ConflictingQuery, [("content", "id-only")], [2], "id-only"),
-            "query-bounds" => (ConflictingQuery, [("eventsSinceNumber", "1"), ("eventsUntilNumber", "3")], [1, 2, 3], "empty"),
-            "query-since-content" => (ConflictingQuery, [("eventsSinceNumber", "1"), ("content", "id-only")], [1, 2], "id-only"),
-            "query-until-content" => (ConflictingQuery, [("eventsUntilNumber", "3"), ("content", "id-only")], [2, 3], "id-only"),
-            "query-complete" => (ConflictingQuery,
-                [("eventsSinceNumber", "1"), ("eventsUntilNumber", "3"), ("content", "id-only")], [1, 2, 3], "id-only"),
-            "unrelated-defaults" => (string.Empty, [("unrelated", "ignored")], [1, 2, 3], "full-resource"),
-            "unrelated-query" => (ConflictingQuery, [("unrelated", "ignored")], [2], "empty"),
-            "mixed-default-since" => ("eventsuntilnumber=2", [("content", "id-only")], [1, 2], "id-only"),
-            "mixed-default-until" => ("events-since-number=2", [("content", "id-only")], [2, 3], "id-only"),
-            "mixed-default-content" => ("eventsSinceNumber=2", [("eventsUntilNumber", "2")], [2], "full-resource"),
-            "valueless-since" => (IdOnlyQuery, [("eventsSinceNumber", null)], [1, 2], "id-only"),
-            "valueless-until" => (IdOnlyQuery, [("eventsUntilNumber", null)], [2, 3], "id-only"),
-            "valueless-bounds" => (IdOnlyQuery, [("eventsSinceNumber", null), ("eventsUntilNumber", null)], [1, 2, 3], "id-only"),
-            "valueless-content" => (ConflictingQuery, [("content", null)], [2], "full-resource"),
-            "literal-empty-content" => ("eventsSinceNumber=2&eventsUntilNumber=2&content=full-resource",
-                [("content", "empty")], [2], "empty"),
-            "fresh-history" => (string.Empty, [("content", "id-only")], [], "id-only"),
-            "unmatched-partial-range" => (string.Empty, [("eventsSinceNumber", "4")], [], "full-resource"),
-            "partial-negative-since" => (NegativeQuery, [("eventsSinceNumber", "-1")], [], "full-resource"),
-            "partial-negative-until" => (NegativeQuery, [("eventsUntilNumber", "-1")], [], "full-resource"),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        string path = $"Subscription/{SubscriptionId}/$events";
-        if (!string.IsNullOrEmpty(testCase.Query))
-        {
-            path += "?" + testCase.Query;
-        }
-        string content = SubscriptionEventsPartialParameters(graph, testCase.Members);
-        if (testCase.Members.Length == 0)
-        {
-            AssertSubscriptionEventsEmptyEnvelope(format, content, DeserializeSubscriptionEventsEnvelope(label, version, format, content));
-        }
-        CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, "POST", path)
-        {
-            Format = format,
-            Content = content,
+            (string Query, (string Name, string? Value)[] Members, long[] ExpectedNumbers, string ContentLevel) testCase = kind switch
+            {
+                "no-query-none" => (string.Empty, [], [1, 2, 3], "full-resource"),
+                "no-query-since" => (string.Empty, [("eventsSinceNumber", "2")], [2, 3], "full-resource"),
+                "no-query-until" => (string.Empty, [("eventsUntilNumber", "2")], [1, 2], "full-resource"),
+                "no-query-content" => (string.Empty, [("content", "id-only")], [1, 2, 3], "id-only"),
+                "no-query-bounds" => (string.Empty, [("eventsSinceNumber", "2"), ("eventsUntilNumber", "2")], [2], "full-resource"),
+                "no-query-since-content" => (string.Empty, [("eventsSinceNumber", "2"), ("content", "id-only")], [2, 3], "id-only"),
+                "no-query-until-content" => (string.Empty, [("eventsUntilNumber", "2"), ("content", "id-only")], [1, 2], "id-only"),
+                "no-query-complete" => (string.Empty,
+                    [("eventsSinceNumber", "2"), ("eventsUntilNumber", "2"), ("content", "id-only")], [2], "id-only"),
+                "query-none" => (ConflictingQuery, [], [2], "empty"),
+                "query-since" => (ConflictingQuery, [("eventsSinceNumber", "1")], [1, 2], "empty"),
+                "query-until" => (ConflictingQuery, [("eventsUntilNumber", "3")], [2, 3], "empty"),
+                "query-content" => (ConflictingQuery, [("content", "id-only")], [2], "id-only"),
+                "query-bounds" => (ConflictingQuery, [("eventsSinceNumber", "1"), ("eventsUntilNumber", "3")], [1, 2, 3], "empty"),
+                "query-since-content" => (ConflictingQuery, [("eventsSinceNumber", "1"), ("content", "id-only")], [1, 2], "id-only"),
+                "query-until-content" => (ConflictingQuery, [("eventsUntilNumber", "3"), ("content", "id-only")], [2, 3], "id-only"),
+                "query-complete" => (ConflictingQuery,
+                    [("eventsSinceNumber", "1"), ("eventsUntilNumber", "3"), ("content", "id-only")], [1, 2, 3], "id-only"),
+                "unrelated-defaults" => (string.Empty, [("unrelated", "ignored")], [1, 2, 3], "full-resource"),
+                "unrelated-query" => (ConflictingQuery, [("unrelated", "ignored")], [2], "empty"),
+                "mixed-default-since" => ("eventsuntilnumber=2", [("content", "id-only")], [1, 2], "id-only"),
+                "mixed-default-until" => ("events-since-number=2", [("content", "id-only")], [2, 3], "id-only"),
+                "mixed-default-content" => ("eventsSinceNumber=2", [("eventsUntilNumber", "2")], [2], "full-resource"),
+                "valueless-since" => (IdOnlyQuery, [("eventsSinceNumber", null)], [1, 2], "id-only"),
+                "valueless-until" => (IdOnlyQuery, [("eventsUntilNumber", null)], [2, 3], "id-only"),
+                "valueless-bounds" => (IdOnlyQuery, [("eventsSinceNumber", null), ("eventsUntilNumber", null)], [1, 2, 3], "id-only"),
+                "valueless-content" => (ConflictingQuery, [("content", null)], [2], "full-resource"),
+                "literal-empty-content" => ("eventsSinceNumber=2&eventsUntilNumber=2&content=full-resource",
+                    [("content", "empty")], [2], "empty"),
+                "fresh-history" => (string.Empty, [("content", "id-only")], [], "id-only"),
+                "unmatched-partial-range" => (string.Empty, [("eventsSinceNumber", "4")], [], "full-resource"),
+                "partial-negative-since" => (NegativeQuery, [("eventsSinceNumber", "-1")], [], "full-resource"),
+                "partial-negative-until" => (NegativeQuery, [("eventsUntilNumber", "-1")], [], "full-resource"),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            string path = $"Subscription/{SubscriptionId}/$events";
+            if (!string.IsNullOrEmpty(testCase.Query))
+            {
+                path += "?" + testCase.Query;
+            }
+            string content = SubscriptionEventsPartialParameters(graph, testCase.Members);
+            if (testCase.Members.Length == 0)
+            {
+                AssertSubscriptionEventsEmptyEnvelope(format, content, DeserializeSubscriptionEventsEnvelope(label, version, format, content));
+            }
+            CompatibilityResponse response = await replay.SendAsync(new(tenant.Name, "POST", path)
+            {
+                Format = format,
+                Content = content,
+            });
+            string context = CaptureSubscriptionEventsExchange(label, path, content, response);
+            if (kind is "partial-negative-since" or "partial-negative-until")
+            {
+                AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.BadRequest,
+                    success: false, resourceIsOutcome: true, [new("error", "exception", "Event number bounds must be nonnegative.")]);
+            }
+            else
+            {
+                AssertSubscriptionEventsPostSucceeded(response, context);
+                NotificationEventContract[] expected = testCase.ExpectedNumbers.Select(number => events[checked((int)number - 1)]).ToArray();
+                AssertSubscriptionEventsResponse(replay, graph, kind, response, testCase.ContentLevel, expected, total);
+            }
+            Assert.Equal(total, subscription.CurrentEventCount);
+            Assert.Equal(total, subscription.GeneratedEvents.Count);
+            Assert.Equal(events.Select(subscriptionEvent => subscriptionEvent.Number), subscription.GeneratedEvents.Keys.OrderBy(number => number));
+            Assert.Equal(total, capture.Sent.Count);
+            Assert.Empty(subscription.NotificationErrors);
         });
-        string context = CaptureSubscriptionEventsExchange(label, path, content, response);
-        if (kind is "partial-negative-since" or "partial-negative-until")
-        {
-            AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.BadRequest,
-                success: false, resourceIsOutcome: true, [new("error", "exception", "Event number bounds must be nonnegative.")]);
-        }
-        else
-        {
-            AssertSubscriptionEventsPostSucceeded(response, context);
-            NotificationEventContract[] expected = testCase.ExpectedNumbers.Select(number => events[checked((int)number - 1)]).ToArray();
-            AssertSubscriptionEventsResponse(replay, graph, kind, response, testCase.ContentLevel, expected, total);
-        }
-        Assert.Equal(total, subscription.CurrentEventCount);
-        Assert.Equal(total, subscription.GeneratedEvents.Count);
-        Assert.Equal(events.Select(subscriptionEvent => subscriptionEvent.Number), subscription.GeneratedEvents.Keys.OrderBy(number => number));
-        Assert.Equal(total, capture.Sent.Count);
-        Assert.Empty(subscription.NotificationErrors);
     }
 
     /// <summary>Present nonnumeric string bounds discard query values before normal lower/upper fallback.</summary>
@@ -564,15 +598,19 @@ public partial class Sdk6ContractTests
         }
     }
 
+    /// <summary>Share setup across compatible SubscriptionEventsNegativeCases variants.</summary>
+    public static IEnumerable<object[]> SubscriptionEventsNegativeCasesGrouped =>
+        GroupReplayCases(SubscriptionEventsNegativeCases);
+
     /// <summary>Parsed negatives take precedence over empty or reversed interval handling.</summary>
     [Theory]
-    [MemberData(nameof(SubscriptionEventsNegativeCases))]
+    [MemberData(nameof(SubscriptionEventsNegativeCasesGrouped))]
     public async Task SubscriptionEventsNegativeBoundsReturnBadRequest(
         string label,
         FhirReleases.FhirSequenceCodes version,
         CompatibilityTransport transport,
         CompatibilityFormat format,
-        string kind,
+        string[] variants,
         string method)
     {
         CompatibilityTenant tenant = Tenant(version, $"events-negative-{VersionName(version)}");
@@ -583,22 +621,26 @@ public partial class Sdk6ContractTests
         SubscriptionGraph graph = await SeedSubscriptionGraph(replay, tenant, format, "fhirpath");
         ParsedSubscription subscription = AssertParsedSubscription(capture.Store, "fhirpath", version);
         await GenerateSubscriptionReplayEvents(replay, graph, capture, 2);
-        (long since, long until) = kind switch
+
+        await Assert.AllAsync(variants, async kind =>
         {
-            "negative-since" => (-1, 2),
-            "negative-until" => (0, -1),
-            "both-negative" => (-2, -1),
-            "negative-reversed" => (-1, -2),
-            "negative-upper-reversed" => (2, -1),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        CompatibilityResponse response = await replay.SendAsync(SubscriptionEventsRequest(graph, method, since, until, "full-resource"));
-        AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.BadRequest,
-            success: false, resourceIsOutcome: true, [new("error", "exception", "Event number bounds must be nonnegative.")]);
-        Assert.Equal(2, subscription.CurrentEventCount);
-        Assert.Equal(2, subscription.GeneratedEvents.Count);
-        Assert.Equal(2, capture.Sent.Count);
-        Assert.Empty(subscription.NotificationErrors);
+            (long since, long until) = kind switch
+            {
+                "negative-since" => (-1, 2),
+                "negative-until" => (0, -1),
+                "both-negative" => (-2, -1),
+                "negative-reversed" => (-1, -2),
+                "negative-upper-reversed" => (2, -1),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            };
+            CompatibilityResponse response = await replay.SendAsync(SubscriptionEventsRequest(graph, method, since, until, "full-resource"));
+            AssertOperationOutcome(replay, tenant, format, kind, response, HttpStatusCode.BadRequest,
+                success: false, resourceIsOutcome: true, [new("error", "exception", "Event number bounds must be nonnegative.")]);
+            Assert.Equal(2, subscription.CurrentEventCount);
+            Assert.Equal(2, subscription.GeneratedEvents.Count);
+            Assert.Equal(2, capture.Sent.Count);
+            Assert.Empty(subscription.NotificationErrors);
+        });
     }
 
     /// <summary>Concrete bundle dispatch and legacy serialization establish fallback behavior independently of $events.</summary>
